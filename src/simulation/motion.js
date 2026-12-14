@@ -1,8 +1,8 @@
 // A proposal is atomic. Check every segment before advancing the simulator.
 // Planner coordinates are metres, Z up. The viewport uses 0.3 m units, Y up.
-import { compilePath, PathError } from "./control.js";
-import { dt } from "./physics.js";
-import { pickBinding } from "./resources.js";
+import { compilePath } from "./trajectory.js";
+import { PathError, dt } from "./servo.js";
+import { motionBinding } from "./resources.js";
 const scale = 0.3;
 export const xyz = (p) =>
   [p.x * scale, -p.z * scale, p.y * scale].map((x) => +x.toFixed(6));
@@ -13,12 +13,6 @@ export function measuredTCP(group, reading) {
   if (!group.whole) return xyz(reading.p);
   // Use the measured floating base, torso and arm, including tracking error.
   return group.measure(reading.whole.body);
-}
-export function anchors(target, tray) {
-  return {
-    target: xyz({ ...target, y: (target.y || 0) + target.h / 2 }),
-    destination: xyz({ ...tray, y: target.h / 2 + 0.144 }),
-  };
 }
 const check = (ok, message) => {
   if (!ok) throw new PathError(message, 0);
@@ -34,7 +28,7 @@ export const motionLimits = {
 export function compileMotion(
   groups,
   proposal,
-  { time, previous, target, tray, docked = false, references },
+  { time, previous, docked = false, references },
 ) {
   const { arm, points } = proposal;
   const group = groups.find((g) => g.id === arm);
@@ -51,10 +45,11 @@ export function compileMotion(
     q: group.initial,
   };
   const refs = {
-    ...(references ?? (target && tray ? anchors(target, tray) : {})),
+    ...references,
     home: xyz(group.home),
     current: xyz(start.p),
   };
+  const timings = [];
   const paths = [],
     trace = [start.p];
   const dock = group.whole && !docked ? (proposal.dock_s ?? 1.2) : 0;
@@ -147,27 +142,54 @@ export function compileMotion(
           seconds >= dt,
         "每个点需给出有效的 duration_s 或移动均速 speed_m_s",
       );
-      const span = Math.ceil(seconds / dt) * dt;
-      const until = Math.round((from + span) / dt) * dt;
-      check(
-        until - time - dockSeconds <= motionLimits.max_path_s + 1e-8,
-        "单次路径超过 60 秒，请拆分",
-      );
       const minGapTime =
         (1.5 * Math.abs(gap - a.width) * scale) / (group.gapSpeed ?? Infinity);
-      if (span < minGapTime) {
-        const e = new PathError("夹爪速度超限", from);
-        e.detail = { suggested_duration_s: Math.ceil(minGapTime * 100) / 100 };
-        throw e;
-      }
       const begin = from;
-      const command = compilePath(
-        group,
-        from,
-        (t) => path(clamp((t - begin) / span)),
-        a.q,
+      let span = Math.ceil(seconds / dt) * dt,
         until,
-      );
+        command;
+      // Time scaling is opt-in. Keep the geometric path, seed and endpoint
+      // unchanged. Only a speed violation can lengthen this segment.
+      for (let pass = 0; ; pass++) {
+        until = Math.round((from + span) / dt) * dt;
+        check(
+          until - time - dockSeconds <= motionLimits.max_path_s + 1e-8,
+          "单次路径超过 60 秒，请拆分",
+        );
+        try {
+          if (span < minGapTime) {
+            const e = new PathError("夹爪速度超限", from);
+            e.detail = {
+              suggested_duration_s: Math.ceil(minGapTime * 100) / 100,
+            };
+            throw e;
+          }
+          command = compilePath(
+            group,
+            from,
+            (t) => path(clamp((t - begin) / span)),
+            a.q,
+            until,
+          );
+          break;
+        } catch (e) {
+          const suggestion = e.detail?.suggested_duration_s;
+          if (
+            !(e instanceof PathError) ||
+            proposal.allow_slowdown !== true ||
+            pass >= 3 ||
+            !(suggestion > span)
+          )
+            throw e;
+          span = Math.ceil(suggestion / dt) * dt;
+        }
+      }
+      if (span > seconds + dt)
+        timings.push({
+          point_index: i,
+          requested_s: seconds,
+          duration_s: span,
+        });
       paths.push({ until, command });
       start = command(until);
       from = until;
@@ -184,7 +206,8 @@ export function compileMotion(
   return {
     arm: groups.indexOf(group),
     group,
-    binding: pickBinding(groups, group),
+    binding: motionBinding(groups, group, proposal.action),
+    timings,
     trace,
     until: from,
     dockSeconds,
@@ -217,19 +240,14 @@ export function returnPath(group, time, previous, rig) {
       ...(via > 0 ? [{ offset_m: [0, 0, via], duration_s: 1.6 }] : []),
       { ref: "home", duration_s: 3.5 },
     ];
-    for (let i = 0; i < 4; i++) {
-      try {
-        result = compileMotion(
-          [group],
-          { arm: group.id, points },
-          { time, previous, docked: true },
-        );
-        break;
-      } catch (e) {
-        failure = e;
-        if (!e.detail?.suggested_duration_s) break;
-        points[e.detail.point_index].duration_s = e.detail.suggested_duration_s;
-      }
+    try {
+      result = compileMotion(
+        [group],
+        { arm: group.id, points, allow_slowdown: true },
+        { time, previous, docked: true },
+      );
+    } catch (e) {
+      failure = e;
     }
     if (result) break;
   }
@@ -257,7 +275,7 @@ export function returnPath(group, time, previous, rig) {
     };
     result.until += duration;
   }
-  if (group.whole) {
+  if (group.whole && rig) {
     rig.withdraw = result.until + 0.2;
     rig.reverseSeconds = Math.max(1.4, group.minDock);
     result.until = rig.withdraw + rig.reverseSeconds + 0.6;

@@ -1,13 +1,19 @@
+import { providers, supportsQuickVision } from "./planning/providers/index.js";
 import { openHelp } from "./ui/help.js";
-import { perceptions, locate } from "./planning/perception.js";
+import { perceptions } from "./planning/perception.js";
+import { Mission } from "./planning/mission.js";
+import { MotionExecutor, atHome } from "./simulation/executor.js";
+import { createPlant } from "./simulation/plant.js";
+import { wantsExchange, localPair } from "./planning/tasks/exchange.js";
 import {
-  compileMotion,
-  returnPath,
-  anchors,
-  xyz,
-  measuredTCP,
-  motionLimits,
-} from "./simulation/motion.js";
+  exchangeState,
+  exchanged,
+  routes,
+  compileTransfer,
+  rememberRejection,
+} from "./simulation/exchange.js";
+import { evaluateChecks, exchangeScore } from "./simulation/scoring.js";
+import { measuredTCP } from "./simulation/motion.js";
 import {
   defaults,
   desktopKeys,
@@ -16,36 +22,19 @@ import {
   saveConnection,
   clearConnections,
 } from "./planning/connections.js";
-import {
-  g2Groups,
-  gazePose,
-  homeErrors,
-  planStation,
-  forwardGroups,
-  g2Source,
-  jointNames,
-  parked,
-  jogControls,
-  dock,
-  approach,
-  wholeError,
-} from "./simulation/g2.js";
 import { resourceMap } from "./simulation/resources.js";
 import { policyTypes } from "./planning/policies.js";
 import {
   observation,
   requestGoal,
-  decideAction,
-  decideVisual,
+  offlineAction,
   validateConfig,
   plannerEndpoint,
   plannerTimeoutMs,
-  visionOptions,
   modes,
 } from "./planning/planner.js";
 import {
   ControlLoop,
-  actionsFor,
   labels,
   liveObservation,
   maxRounds,
@@ -61,7 +50,6 @@ import {
   stationXML,
   dynamics,
   loadPhysics,
-  trajectory,
   ends,
   carry,
 } from "./simulation/physics.js";
@@ -70,13 +58,16 @@ let mj,
   reading,
   friction = 1,
   metrics = [];
+import { actionsFor } from "./planning/tasks/offline.js";
 import {
-  groups,
   openingCheck,
-  PathError,
   planPick,
-} from "./simulation/control.js";
-import { world, robots, colors } from "./ui/world.js";
+  demoCommand,
+} from "./simulation/offline-motion.js";
+import { PathError } from "./simulation/servo.js";
+import { robots, isStation } from "./robots/catalog.js";
+import { createController } from "./robots/controller.js";
+import { world, colors } from "./ui/world.js";
 import {
   LayoutDashboard,
   Boxes,
@@ -98,6 +89,7 @@ import {
   Pause,
   StepForward,
   CircleHelp,
+  Info,
   Save,
   Eye,
   EyeOff,
@@ -108,7 +100,6 @@ import {
   Minus,
   Maximize,
   Minimize,
-  ArrowRight,
   Download,
   Check,
   Cpu,
@@ -116,7 +107,6 @@ import {
   BrainCircuit,
   Scan,
   SlidersHorizontal,
-  Pencil,
   Route,
   SquareStack,
   Trash2,
@@ -165,6 +155,7 @@ const icons = {
   pause: Pause,
   step: StepForward,
   help: CircleHelp,
+  info: Info,
   save: Save,
   eye: Eye,
   hidden: EyeOff,
@@ -176,7 +167,6 @@ const icons = {
   expand: Maximize,
   shrink: Minimize,
   sidebar: PanelLeft,
-  arrow: ArrowRight,
   download: Download,
   check: Check,
   cpu: Cpu,
@@ -184,7 +174,6 @@ const icons = {
   brain: BrainCircuit,
   scan: Scan,
   filter: SlidersHorizontal,
-  pencil: Pencil,
   path: Route,
   stack: SquareStack,
   trash: Trash2,
@@ -426,7 +415,7 @@ let w,
   custom,
   plan,
   executor = [];
-let stationGroups;
+let controller;
 const activeRobot = () => (type === "custom" ? custom : null);
 const bases = () => executor.map((g) => g.base);
 const esc = (x) =>
@@ -436,7 +425,7 @@ const esc = (x) =>
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;");
 function installRobot(robot) {
-  if (type === "g2") sceneId = 0;
+  if (isStation(type)) sceneId = 0;
   releaseRobot(custom);
   custom = robot;
   robots.custom.name = esc(robot.name.slice(0, 36));
@@ -462,16 +451,12 @@ const demoEnd = () => (whole() ? duration + 3 : duration);
 const complete = () => (session ? session.finished : t === demoEnd());
 const chartEnd = () =>
   session ? Math.max(0.1, t, plan?.until ?? 0) : demoEnd();
-const canDisturb = () =>
-  !!target() &&
+const canDisturb = (item = target()) =>
+  !!item &&
+  item.kind !== "tray" &&
   !error &&
   (session
-    ? !!loop &&
-      !session.returning &&
-      !session.scan &&
-      t >= (session.dockEnd || 0) &&
-      !!sim &&
-      !reading?.contacts
+    ? !!loop && !session.returning && !!session.motion?.canDisturb
     : t < 2.9 && !(loop && !t));
 const step = () =>
   session
@@ -530,7 +515,9 @@ function cloudLogger(scope) {
                 " mm",
               payload.allowed_actions.join(" / "),
             ].join(" · ")
-        : payload.instruction
+        : payload.rejection
+          ? "重新规划 · " + payload.rejection.reason
+          : payload.instruction
       : typeof data === "string"
         ? data
         : JSON.stringify(data);
@@ -600,8 +587,14 @@ function renderLogs() {
       )
       .join(" ");
     $("logs").innerHTML =
-      '<div class="between"><b>目标离地高度</b><span class="mono">峰值 ' +
-      Math.round((reading?.peak || 0) * 1000) +
+      '<div class="between"><b>' +
+      (session?.task ? "末端高度" : "目标离地高度") +
+      '</b><span class="mono">峰值 ' +
+      Math.round(
+        (session?.task
+          ? metrics.reduce((peak, sample) => Math.max(peak, sample.height), 0)
+          : reading?.peak || 0) * 1000,
+      ) +
       " mm　·　μ " +
       friction.toFixed(2) +
       '</span></div><svg width="100%" height="76" viewBox="0 0 600 76" preserveAspectRatio="none"><path d="M0 5H600 M0 39H600 M0 73H600" stroke="#e2e3dd" stroke-dasharray="4 4"/><polyline points="' +
@@ -630,7 +623,9 @@ function renderLogs() {
       whole() ? (actual()?.body || parkedPose()).slice(7) : joints
     )
       .map((j, i) => {
-        const g = whole() ? { names: jointNames, units: [] } : executor[arm],
+        const g = whole()
+            ? { names: controller.station.joints, units: [] }
+            : executor[arm],
           slide = g.units[i] === "m",
           v = j * (slide ? 1000 : 180 / Math.PI);
         return (
@@ -687,7 +682,11 @@ function tree() {
           .join(""));
   $("tree").innerHTML =
     category("robots", "bot", "机器人", [
-      ["robot", "bot", r().code + " " + (type === "2" ? "双臂" : r().name)],
+      [
+        "robot",
+        "bot",
+        r().code + " " + (r().arms?.length > 1 ? "双臂" : r().name),
+      ],
     ]) +
     category("environment", "layers", "环境", [["table", "table", "实验台"]]) +
     category(
@@ -712,7 +711,7 @@ function tree() {
   $("footRobot").textContent =
     r().code + " · " + (activeRobot()?.name || r().name);
 }
-const whole = () => type === "g2";
+const whole = () => isStation(type);
 let collisionView = false;
 let initialState = [],
   jog = null;
@@ -725,15 +724,14 @@ const cameraNames = () => [
 ];
 const armName = () => (arm === 0 ? "左臂" : "右臂");
 const actual = () => jog?.reading?.whole || reading?.whole;
-const parkedPose = () =>
-  session?.rig.gaze ? gazePose(initialState, session.rig.gaze) : initialState;
+const parkedPose = () => controller.pose(session?.rig?.gaze);
 function statusStrip() {
   const s = actual(),
     base = s?.base_xyz_m;
   if ($("g2status"))
     $("g2status").textContent = base
       ? "行进 " +
-        Math.round((dock + approach - base[1]) * 1000) +
+        Math.round((controller.station.startY - base[1]) * 1000) +
         " mm  ·  接地 " +
         s.wheels +
         "/4  ·  " +
@@ -747,10 +745,7 @@ function statusStrip() {
         Math.round(q[0] * 1000) + " / " + Math.round(-q[2] * 1000) + " mm",
       ],
       ["车轮接地", s ? s.wheels + " / 4" : "待启动"],
-      ["躯干屈伸", angle(q, "idx02_body_joint2")],
-      ["头部俯仰", angle(q, "idx13_head_joint3")],
-      ["左臂肘关节", angle(q, "idx24_arm_l_joint4")],
-      ["右臂肘关节", angle(q, "idx64_arm_r_joint4")],
+      ...controller.readouts(q),
     ]
       .map(
         ([k, v]) =>
@@ -759,15 +754,18 @@ function statusStrip() {
       .join("");
   }
 }
-function angle(q, name) {
-  return ((q[7 + jointNames.indexOf(name)] * 180) / Math.PI).toFixed(1) + "°";
-}
 function bodyPanel() {
+  const source = controller.station.source;
   $("panel").innerHTML =
     '<div class="pad wholePanel"><div class="between"><h3>智元 G2</h3><span class="pill">整机仿真</span></div>' +
-    `<section class="sourceCard"><div class="between"><b>G2.urdf</b><span>${g2Source.mass_kg.toFixed(2)} kg</span></div>
-    <div class="minor">${g2Source.links} 连杆 · ${g2Source.moving} 活动关节 · ${g2Source.collision_count} 碰撞体</div>
-    <div class="row">${btn("collision", ic("boxes", 15) + '<span id="toggleText">' + (collisionView ? "显示外观" : "显示碰撞体") + "</span>")}${btn("sourceInfo", "模型详情")}</div></section><div id="g2pose"></div>` +
+    `<section class="sourceCard">
+      <div class="between"><b>G2.urdf</b><span>${source.mass_kg.toFixed(2)} kg</span></div>
+      <div class="minor">${source.links} 连杆 · ${source.moving} 活动关节 · ${source.collision_count} 碰撞体</div>
+      <div class="model-actions">
+        ${btn("collision", ic("boxes", 14) + '<span id="toggleText">' + (collisionView ? "显示外观" : "显示碰撞体") + "</span>")}
+        ${btn("sourceInfo", ic("info", 14) + "模型详情")}
+      </div>
+    </section><div id="g2pose"></div>` +
     btn(
       "camera",
       ic("cam", 15) + (view === 4 ? "返回整机视角" : "头部相机"),
@@ -818,35 +816,29 @@ function bodyPanel() {
     }
 }
 function startJog() {
-  if (!target() || !tray()) {
-    note("试动需要包含物体与托盘的工位");
-    return;
-  }
   reset();
-  const controls = jogControls(executor);
+  const controls = controller.station.jog(executor);
   const group = { ...executor[arm], manual: controls.command };
   jog = {
     ...controls,
     time: 0,
-    sim: dynamics(
-      mj,
-      objects,
-      [],
-      friction,
-      target(),
-      group.home,
-      tray(),
-      group,
-    ),
+    sim: createPlant(mj, { objects, friction, home: group.home, group }),
   };
   $("status").textContent = "整机试动";
   setTab(1);
   bodyPanel();
 }
 function jogStep(delta) {
+  if (jog.fault) return;
   jog.time += delta;
   const feedback = jog.sim.advance(jog.time, () => ({ width: 0.3, q: [] }));
   jog.reading = feedback;
+  if (feedback.fault) {
+    jog.fault = feedback.fault;
+    event("control_fault", { reason: jog.fault });
+    log(jog.fault, "WARN");
+    note(jog.fault + "，请退出试动后重新开始");
+  }
   w.wholePose(feedback.whole.body);
   sync();
   statusStrip();
@@ -874,6 +866,14 @@ function interruptPath(label) {
   session.interrupted = true;
 }
 
+function actionStatus() {
+  if (session?.returning) return "回位";
+  if (session?.rejection && loop) return "等待重规划";
+  if (session?.swap) return "离线搬运";
+  if (connection.mode === "local") return "离线抓放";
+  if (loop?.paused) return "已暂停";
+  return playing ? (labels[loop?.history.at(-1)?.action] ?? "执行中") : "待命";
+}
 function panel() {
   $("rightTabs").innerHTML = ["任务执行", "属性", ...(whole() ? ["整机"] : [])]
     .map((s, i) => btn("panel", s, "tab " + (right === i ? "chosen" : ""), i))
@@ -921,13 +921,15 @@ function panel() {
           "<label>尺寸（长 × 宽 × 高）</label>" +
           [o.w, o.d, o.h].map((x) => Math.round(x * 300)).join(" × ") +
           " mm" +
-          sizeAdvice(o) +
-          btn(
-            "assign",
-            ic("target", 16) +
-              (o.kind === "tray" ? "设为放置托盘" : "设为抓取目标"),
-            "outline",
-          ) +
+          (connection.mode === "local"
+            ? sizeAdvice(o) +
+              btn(
+                "assign",
+                ic("target", 16) +
+                  (o.kind === "tray" ? "设为放置托盘" : "设为抓取目标"),
+                "outline",
+              )
+            : "") +
           btn("delete", ic("trash", 16) + "删除物体", "outline danger")
         : choice === "table"
           ? "<p>尺寸 1290 × 834 mm</p>" + btn("scenes", "切换场景", "outline")
@@ -957,24 +959,6 @@ function panel() {
             : t
               ? "已暂停"
               : "待执行";
-  const job =
-    loop && !issued
-      ? loop.paused
-        ? "等待识别抓取目标"
-        : "正在识别抓取目标…"
-      : !issued && error && events[0]?.type === "instruction"
-        ? "未确认目标，点击手动选择"
-        : target() && tray()
-          ? '<span class="endpoint">' +
-            art(target().type) +
-            esc(target().name) +
-            "</span>" +
-            ic("arrow", 16) +
-            '<span class="endpoint">' +
-            art(tray().type) +
-            esc(tray().name) +
-            "</span>"
-          : "请选择抓取物体和托盘";
   const current = step();
   const phaseLabel =
     loop?.paused || (t && !playing && !loop && !error)
@@ -992,18 +976,21 @@ function panel() {
             : playing
               ? "执行中"
               : "待开始";
-  const sys = (i, n, s, v) =>
+  const sys = (n, s, v) =>
     '<div class="system" title="System ' +
     n +
     '"><span>' +
-    ic(i, 16) +
+    "S" +
+    n +
     "</span><span>" +
     s +
     "</span><small>" +
     v +
     "</small></div>";
-  const total = session
-    ? session.steps.reduce((sum, path) => sum + path.seconds, 0)
+  const pathsOnly = !!session || connection.mode !== "local";
+  const pathSteps = session?.steps ?? [];
+  const total = pathsOnly
+    ? pathSteps.reduce((sum, path) => sum + path.seconds, 0)
     : demoEnd();
   const previous = $("pathHistory");
   const focused = previous === document.activeElement;
@@ -1012,7 +999,13 @@ function panel() {
     previous.scrollHeight - previous.clientHeight - previous.scrollTop <= 1;
   const scrollTop = previous?.scrollTop;
   $("panel").innerHTML =
-    '<div class="pad objective"><div class="between"><h3>抓放任务</h3><span class="pill ' +
+    '<div class="pad objective"><div class="between"><h3>' +
+    (session?.swap
+      ? "交换位置"
+      : connection.mode !== "local"
+        ? "自主任务"
+        : "抓放任务") +
+    '</h3><span class="pill ' +
     (error && !loop
       ? "fail"
       : loop?.paused || (!playing && !complete())
@@ -1021,9 +1014,6 @@ function panel() {
     '">' +
     state +
     "</span></div>" +
-    (loop
-      ? '<div class="task">' + job + "</div>"
-      : btn("task", job + ic("pencil", 14), "task")) +
     (loop
       ? '<div class="loop-info">' +
         esc(loop.instruction) +
@@ -1042,8 +1032,16 @@ function panel() {
         ? '<div class="loop-info issue">' +
           esc(error) +
           "</div>" +
-          sizeAdvice(target())
-        : sizeAdvice(target())) +
+          (connection.mode === "local" ? sizeAdvice(target()) : "")
+        : session?.task?.answer
+          ? '<div class="loop-info">' +
+            esc(session.task.answer) +
+            "<br>" +
+            (session.task.results ? "位置验收通过" : "模型确认完成") +
+            "</div>"
+          : connection.mode === "local"
+            ? sizeAdvice(target())
+            : "") +
     (loop
       ? ""
       : btn(
@@ -1055,11 +1053,11 @@ function panel() {
     '<span class="minor path-total" title="累计路径时长，不含规划等待">共 ' +
     total.toFixed(2) +
     ' s</span><span class="minor">' +
-    (session
-      ? session.steps.length +
+    (pathsOnly
+      ? pathSteps.length +
         ' 段路径</span></div><div id="pathHistory" class="steps" role="region" aria-label="规划历史" tabindex="0">' +
-        (session.steps.length
-          ? session.steps
+        (pathSteps.length
+          ? pathSteps
               .map(
                 (v, i, list) =>
                   '<div class="step ' +
@@ -1071,7 +1069,13 @@ function panel() {
                   "</div>",
               )
               .join("")
-          : '<p class="minor">等待模型规划路径</p>')
+          : '<p class="minor">' +
+            (complete()
+              ? "本次无需移动末端"
+              : loop
+                ? "等待模型规划路径"
+                : "暂无路径") +
+            "</p>")
       : (current === 6 && error ? "未通过验收" : current + " / 6 已完成") +
         '</span></div><div class="steps">' +
         stages
@@ -1109,25 +1113,22 @@ function panel() {
     (loop ? "" : btn("plannerSettings", ic("sliders", 16) + "配置服务")) +
     "</div>" +
     sys(
-      "brain",
       2,
       "任务规划",
       esc(
         issued?.model ||
           modes[issued?.planner] ||
-          (connection.mode === "chat"
-            ? connection.model
-            : modes[connection.mode]),
+          connection.model ||
+          modes[connection.mode],
       ),
     ) +
-    sys("way", 1, "技能执行", session ? "自主路径" : "接触抓放") +
+    sys(1, "动作执行", actionStatus()) +
     sys(
-      "cpu",
       0,
       whole() ? "整机伺服" : activeRobot() ? "关节位置伺服" : "运动控制",
       whole()
-        ? armName() + " · 7 轴"
-        : type === "2"
+        ? armName() + " · " + executor[arm].names.length + " 轴"
+        : executor.length > 1
           ? (arm ? "右臂" : "左臂") + " · IK"
           : r().name,
     ) +
@@ -1137,8 +1138,6 @@ function panel() {
     paths.scrollTop = follow ? paths.scrollHeight : scrollTop;
     if (focused) paths.focus({ preventScroll: true });
   }
-  if ($("panel").querySelector(".task[data-action]"))
-    $("panel").querySelector(".task").title = "手动选择抓取物和托盘";
   if (whole()) statusStrip();
   $("panel").querySelector("[data-action=disturb]").disabled = !canDisturb();
 }
@@ -1171,7 +1170,8 @@ function chrome() {
           ? "仿真暂停"
           : "仿真就绪";
   $("terminate").hidden = !loop;
-  document.querySelector("[data-action=step]").hidden = !!loop;
+  document.querySelector("[data-action=step]").hidden =
+    connection.mode !== "local" || !!loop || !!session?.swap;
   if (loop) {
     $("play").innerHTML = loop.paused
       ? ic("play", 15) + "继续"
@@ -1208,27 +1208,13 @@ function curve(u) {
   return carry(origin || top(target()), dest(), u, loop?.lift);
 }
 function motion(time) {
-  const cmd = plan.command(time);
-  if (!session && whole() && time > duration) {
-    const u = Math.min(1, (time - duration) / 0.95);
-    cmd.q = cmd.q.map(
-      (v, i) => v + (executor[arm].initial[i] - v) * u * u * (3 - 2 * u),
-    );
-  }
-  if (!session && loop?.firmAt != null) {
-    // Add at most 2 mm of compression, blending in and out at release.
-    const weight =
-      clamp((time - loop.firmAt) / 0.3, 0, 1) *
-      clamp((7.85 - time) / 0.55, 0, 1);
-    cmd.width = Math.max(0, cmd.width - (weight * 0.002) / 0.3);
-  }
-  return cmd;
+  return session ? plan.command(time) : demoCommand(plan, time, loop?.firmAt);
 }
 function trace() {
-  if (session)
+  if (session || connection.mode !== "local")
     return w.trace(
       plan?.trace ?? [],
-      !!(path && plan?.trace && !hidden.has(targetId) && !hidden.has(trayId)),
+      !!(path && plan?.trace && !hidden.has("robot")),
     );
   w.trace(
     target() && tray()
@@ -1274,7 +1260,7 @@ function pickSpot(o, dest) {
       if (!goal || !openingCheck(executor, o.w).fits) return [x, z];
       const candidate = { ...o, x, z };
       try {
-        planStation(stationGroups, [...snapshot, candidate], candidate, goal);
+        controller.preview([...snapshot, candidate], candidate, goal);
         return [x, z];
       } catch (e) {
         if (!(e instanceof PathError)) return null;
@@ -1334,12 +1320,12 @@ function offerPickSpot(container, o, dest) {
 function placement(offerMove = false) {
   try {
     if (!t && whole()) {
-      executor = stationGroups;
-      const result = planStation(executor, objects, target(), tray());
+      executor = controller.standard;
+      const result = controller.preview(objects, target(), tray());
       plan = result.plan;
       arm = plan.arm;
       executor = result.groups;
-      if (offerMove && executor !== stationGroups) {
+      if (offerMove && executor !== controller.standard) {
         log("已调整停靠时的躯干姿态，路径复核通过", "SYS");
         event("posture_adjusted", { radians: plan.group.posture });
       }
@@ -1380,16 +1366,22 @@ function update() {
     s = step();
   let p = home(arm),
     width = 0.46;
-  if (o && d && t > 0 && !error && sim) {
+  if (t > 0 && !error && sim) {
     // A frame just short of a sample boundary may round up to it in the
     // 2 ms solver. Resume at the first sample not yet recorded.
     const tick0 = metrics.length + 1;
     for (let k = tick0; k <= Math.floor(t * 20 + 1e-6); k++) {
       const sample = sim.advance(k / 20, motion);
+      if (sample.fault) {
+        reading = sample;
+        throw Error(sample.fault);
+      }
       metrics.push({
         time: sample.time,
-        height: sample.height,
-        contacts: sample.contacts,
+        height: session?.task
+          ? measuredTCP(executor[arm], sample)[2]
+          : sample.height,
+        contacts: session?.task ? sample.fingerContacts : sample.contacts,
         width: sample.width * 0.3,
         actual_xyz_m: [sample.p.x * 0.3, -sample.p.z * 0.3, sample.p.y * 0.3],
         // Object centres in the same Z-up frame as the planner observation.
@@ -1411,19 +1403,29 @@ function update() {
       });
     }
     reading = sim.advance(t, motion);
+    if (reading.fault) throw Error(reading.fault);
     p = reading.p;
     width = reading.width;
   }
   $("meter").innerHTML =
     ic("activity", 15) +
     "<span>指垫接触 <b>" +
-    (reading?.contacts || 0) +
-    "/2</b></span><i></i><span>高度 <b>" +
-    Math.round((reading?.height || 0) * 1000) +
+    ((session?.task ? reading?.fingerContacts : reading?.contacts) || 0) +
+    "/2</b></span><i></i><span>" +
+    (session?.task ? "夹爪开度" : "高度") +
+    " <b>" +
+    Math.round(
+      session?.task
+        ? (reading?.width ?? executor[arm].opening / 0.3) * 300
+        : (reading?.height || 0) * 1000,
+    ) +
     " mm</b></span><i></i><span>μ <b>" +
     friction.toFixed(2) +
     "</b></span>";
-  $("meter").classList.toggle("holding", reading?.contacts === 2);
+  $("meter").classList.toggle(
+    "holding",
+    (session?.task ? reading?.fingerContacts : reading?.contacts) === 2,
+  );
   $("meter").classList.toggle("slip", friction < 0.1);
   if ($("panel").querySelector("[data-action=disturb]"))
     $("panel").querySelector("[data-action=disturb]").disabled = !canDisturb();
@@ -1454,7 +1456,7 @@ function update() {
         reading?.stable >= 1 &&
         reading.peak > 0.08 &&
         reading.grasped;
-      const issue = whole() ? wholeError(reading.whole) || checkHome() : "";
+      const issue = whole() ? controller.fault(reading) || checkHome() : "";
       if (issue) error = issue;
       else if (!placed)
         error = !reading?.grasped
@@ -1504,12 +1506,18 @@ function update() {
 function recordResult(o) {
   history.unshift({
     robot: r().name,
-    task: o.name,
+    task: session?.swap?.score
+      ? session.swap.score.matches.map((item) => item.name).join(" ⇄ ")
+      : (session?.task?.instruction ?? o?.name),
     arm,
     corrections,
     at: stamp(),
-    peak: Math.round(reading.peak * 1000),
-    mass_g: Math.round((o.mass ?? 0.12) * 1000),
+    peak: Math.round(
+      (session?.task
+        ? metrics.reduce((peak, sample) => Math.max(peak, sample.height), 0)
+        : (reading?.peak ?? 0)) * 1000,
+    ),
+    mass_g: Math.round((o?.mass ?? 0.12) * 1000),
     reason: error,
     friction,
     result: error ? "未通过" : "完成",
@@ -1559,6 +1567,7 @@ function reset(priorMessages = [], deferPlan = false) {
   loop = null;
   stopped = false;
   previousMetrics = [];
+  if (issued?.goal.instruction) issued = null;
   if (
     issued &&
     (issued.goal.target !== targetId || issued.goal.destination !== trayId)
@@ -1603,14 +1612,17 @@ function reset(priorMessages = [], deferPlan = false) {
     );
   log("MuJoCo 物理引擎就绪 · 500 Hz 仿真步频", "SYS");
   log("已加载 " + r().code + " " + r().name + " · 平行夹爪", "INFO");
-  log(issue || "技能就绪 · 接触抓放", issue ? "WARN" : "DONE");
+  log(
+    issue ||
+      (connection.mode === "local" ? "技能就绪 · 接触抓放" : "闭环执行器就绪"),
+    issue ? "WARN" : "DONE",
+  );
 }
 function build() {
   collisionView = false;
-  executor = whole()
-    ? (stationGroups = g2Groups())
-    : groups(type, activeRobot());
-  initialState = whole() ? parked(executor) : [];
+  controller = createController(type, activeRobot());
+  executor = controller.standard;
+  initialState = controller.initial;
   stages[0] = whole() ? "底盘停靠与躯干调姿" : "定位目标";
   view = 0;
   states();
@@ -1628,7 +1640,8 @@ function build() {
 function scene(n) {
   issued = null;
   draft = "";
-  if (n === 3) type = "g2";
+  const station = Object.keys(robots).find((k) => robots[k].station === n);
+  if (station) type = station;
   else if (whole()) type = "7";
   sceneId = n;
   objects = [
@@ -1684,12 +1697,10 @@ function check() {
         target(),
         home(arm),
         tray(),
-        whole()
-          ? {
-              ...executor[arm],
-              rig: { withdraw: duration + 1, reverseSeconds: 1.4 },
-            }
-          : activeRobot(),
+        controller.drive(executor[arm], {
+          withdraw: duration + 1,
+          reverseSeconds: 1.4,
+        }),
       );
     } catch (e) {
       error = "无法建立物理场景";
@@ -1705,15 +1716,14 @@ function check() {
       commands: ["tcp_path", "set_width"],
       frame: "world_z_up",
     });
-    if (!session?.visual)
-      for (const k of [targetId, trayId, "robot"]) hidden.delete(k);
+    for (const k of [targetId, trayId, "robot"]) hidden.delete(k);
     tree();
     trace();
     log(
       "定位目标 · 已绑定" +
         (whole()
           ? armName()
-          : type === "2"
+          : executor.length > 1
             ? arm
               ? "右臂"
               : "左臂"
@@ -1726,7 +1736,8 @@ function relocate(o, x, z, dragging = false) {
   if (!o) return;
   const adjusting =
     loop?.paused && ["blocked", "paused"].includes(loop.stage) && !t && !sim;
-  if (loop && ((!t && !adjusting) || o.id !== targetId)) return;
+  if (loop && ((!t && !adjusting) || (!session?.task && o.id !== targetId)))
+    return;
   if (!t && sim) {
     playing = false;
     reset();
@@ -1737,8 +1748,8 @@ function relocate(o, x, z, dragging = false) {
   }
   if (
     error ||
-    (session ? !adjusting && !canDisturb() : t >= 2.9) ||
-    (t && o.id !== targetId)
+    (session ? !adjusting && !canDisturb(o) : t >= 2.9) ||
+    (t && !session?.task && o.id !== targetId)
   ) {
     note("请先重置，再编辑场景");
     return;
@@ -1751,19 +1762,18 @@ function relocate(o, x, z, dragging = false) {
   if (!t) {
     o.x0 = x;
     o.z0 = z;
+    if (session?.task) {
+      session.task.invalidateLandmarks();
+      session.initial = liveObservation(objects, true);
+    }
   }
   if (t) {
     origin = top(o);
     sim?.moveTarget(o);
     if (session) {
       t = reading.time;
-      reading.stable = 0;
-      reading.speed = reading.angularSpeed = 0;
-      const hold = motion(t);
-      plan.command = () => hold;
-      plan.trace = [];
-      if (session.visual && session.estimates)
-        session.estimates = { destination: session.estimates.destination };
+      plan = session.motion.plan;
+      session.task.invalidateLandmarks();
       session.rejection = null;
       if (!session.interrupted) {
         interruptPath("路径中断 · 目标移动");
@@ -1948,14 +1958,14 @@ function plannerSettings() {
         .join("") +
       '</select><div class="minor" id="perceptionInfo"></div></div></div><div id="remote"><label for="url" id="urlLabel"></label><input id="url" type="url"><div id="requestUrl" class="minor"></div>' +
       '<div id="chat" class="serviceFields"><div><label for="model">模型名称</label><input id="model" placeholder="服务提供的模型 ID"></div>' +
-      '<div id="flashOptions" hidden><label for="visionEffort">视觉推理 · DeepSeek Flash</label><select id="visionEffort"><option value="adaptive">首轮快速定位（默认）</option><option value="low">全程低强度思考</option><option value="fast">全程快速响应</option></select></div></div>' +
+      '<div id="flashOptions" hidden><label for="visionEffort">视觉推理 · DeepSeek Flash</label><select id="visionEffort"><option value="adaptive">首轮快速响应（默认）</option><option value="low">全程低强度思考</option><option value="fast">全程快速响应</option></select></div></div>' +
       '<label for="key">API Key · 可选</label><input type="password" id="key" autocomplete="off">' +
       '<label class="remember"><input type="checkbox" id="rememberKey">' +
       (desktopKeys
         ? "在系统凭据库记住密钥"
         : "在此浏览器记住密钥（仅限个人设备）") +
       "</label>" +
-      '<div id="http"><label>响应映射 · 技能 / 物体 / 托盘</label><div class="coords"><input id="skill"><input id="target"><input id="destination"></div></div>' +
+      '<div id="http" class="minor">任务协议 v4 · 返回 JSON 动作对象</div>' +
       '<p class="minor">每次最多 ' +
       maxRounds +
       " 轮，可能产生费用。</p></div>" +
@@ -1972,36 +1982,37 @@ function plannerSettings() {
   };
   fill(connection);
   const render = () => {
-    for (const id of ["chat", "http"]) $(id).hidden = $("mode").value !== id;
-    $("remote").hidden = $("mode").value === "local";
-    $("perceptionField").hidden = $("remote").hidden;
-    $("perception").disabled = $("remote").hidden;
-    $("http").hidden ||= $("perception").value !== "truth";
+    const mode = $("mode").value;
+    const provider = providers[mode];
+    $("remote").hidden = !provider;
+    $("perceptionField").hidden = !provider;
+    $("perception").disabled = !provider;
+    if (!provider) return;
+    $("chat").hidden = !!provider.raw;
+    $("http").hidden = !provider.raw;
     $("perceptionInfo").textContent = {
       vision: "RGB 画面 · 需支持图片输入",
       assisted: "RGB 画面与深度 · 需支持图片输入",
       truth: "共享物体身份、位置、尺寸和物理参数",
     }[$("perception").value];
-    const chat = $("mode").value === "chat";
-    $("urlLabel").textContent = chat ? "服务地址" : "完整请求地址 · POST";
-    $("url").placeholder = chat
-      ? "例如 https://api.deepseek.com"
-      : "https://…/plan";
+    $("urlLabel").textContent = provider.raw
+      ? "完整请求地址 · POST"
+      : "服务地址";
+    $("url").placeholder = provider.defaultURL ?? provider.placeholder;
     $("requestUrl").textContent = "";
     $("flashOptions").hidden = true;
-    if (chat && $("url").value.trim()) {
+    const config = {
+      mode,
+      url: $("url").value.trim(),
+      model: $("model").value.trim(),
+    };
+    if (config.url) {
       try {
-        const url = plannerEndpoint({
-          mode: "chat",
-          url: $("url").value.trim(),
-        });
-        $("requestUrl").textContent = "POST " + url;
+        $("requestUrl").textContent = "POST " + plannerEndpoint(config);
         $("flashOptions").hidden =
-          $("perception").value === "truth" ||
-          !visionOptions(url, $("model").value.trim()).thinking;
-      } catch {
-        $("requestUrl").textContent =
-          "请填写 HTTPS 或本机 HTTP 地址，不含密钥和查询参数";
+          $("perception").value === "truth" || !supportsQuickVision(config);
+      } catch (e) {
+        $("requestUrl").textContent = e.message;
       }
     }
   };
@@ -2088,7 +2099,7 @@ const milestones = new Map([
   [7.3, "transfer"],
 ]);
 
-function startLoop(instruction, selectedGoal) {
+function startLoop(instruction) {
   pending?.abort();
   modal.close();
   issued = null;
@@ -2096,9 +2107,9 @@ function startLoop(instruction, selectedGoal) {
   else draft = instruction;
   right = 0;
   choice = null;
-  if (whole()) executor = stationGroups;
+  executor = controller.standard;
   reset([], true);
-  // The task does not exist until the first validated response.
+  // Cloud planning begins with the instruction, without an inferred task type.
   events = [];
   logs = [];
   event("instruction", { instruction, planner: connection.mode });
@@ -2110,16 +2121,25 @@ function startLoop(instruction, selectedGoal) {
     endLoop,
     reportRecovery,
   );
-  loop.selectedGoal = selectedGoal;
+
   loop.remote = connection.mode !== "local";
-  if (loop.remote) {
+  const swap = !loop.remote && wantsExchange(instruction);
+  if (loop.remote || swap) {
     session = {
+      swap: swap ? {} : null,
       steps: [],
       visual: visual(),
-      rig: visual() && whole() ? { gaze: { pan: 0, tilt: 0 } } : {},
+      ...(loop.remote
+        ? {
+            task: new Mission(instruction, visual()),
+            motion: new MotionExecutor(controller, (options) =>
+              createPlant(mj, { ...options, objects, friction }),
+            ),
+            initial: liveObservation(objects, true),
+          }
+        : { rig: controller.rig(true) }),
       finished: false,
       rejection: null,
-      posture: "standard",
     };
     trace();
   }
@@ -2132,12 +2152,21 @@ function startLoop(instruction, selectedGoal) {
     log(
       perceptionLabel() +
         " · " +
-        (whole() ? "头部相机" : "固定工位相机") +
+        (r().camera.kind === "head" ? "头部相机" : "固定工位相机") +
         " · 不发送场景真值",
       "SYS",
     );
   }
-  loop.observe("goal");
+  if (loop.remote) {
+    issued = {
+      instruction,
+      planner: connection.mode,
+      model: connection.model,
+      goal: { instruction },
+    };
+    event("goal", { goal: issued.goal });
+  }
+  loop.observe(loop.remote ? "start" : "goal");
 }
 
 function reportRecovery(reason) {
@@ -2155,7 +2184,7 @@ function endLoop(reason, cancelled = false) {
   error = reason;
   event(cancelled ? "terminated" : "failed", { reason });
   if (session && reading && !cancelled) recordResult(target());
-  if (session?.visual && !sim && whole()) w.wholePose(initialState);
+  if (session && !sim && whole()) w.wholePose(initialState);
   log(reason, "WARN");
   note(reason);
   chrome();
@@ -2179,106 +2208,61 @@ function toggleLoop() {
   chrome();
 }
 
-function robotCapabilities(includeScene = true) {
-  const describe = (g) => ({
-    id: g.id,
-    opening_mm: Math.round(g.opening * 1000),
-    home_xyz_m: xyz(g.home),
-    min_dock_s: g.minDock,
-    max_gap_speed_mm_s: g.gapSpeed ? Math.round(1000 * g.gapSpeed) : undefined,
-    velocity_limits: g.active?.map((j) => ({
-      joint: j.name,
-      max: j.velocity,
-      unit: j.type === "prismatic" ? "m/s" : "rad/s",
-    })),
-  });
-  return {
-    robot: r().code,
-    arms: (sim ? [executor[arm]] : executor).map(describe),
-    postures: sim
-      ? [session.posture]
-      : whole()
-        ? ["standard", "forward"]
-        : ["standard"],
-    forward_arms:
-      whole() && !sim
-        ? forwardGroups(stationGroups).map((g) => ({
-            id: g.id,
-            home_xyz_m: xyz(g.home),
-            min_dock_s: g.minDock,
-          }))
-        : undefined,
-    ...(includeScene ? { friction } : {}),
-    ...motionLimits,
-  };
-}
-async function visionTurn(signal, trace, previous_request_error) {
-  const captureStart = performance.now();
-  const frame = (session.frame = w.capture(
-    connection.perception === "assisted",
-  ));
-  const capture_ms = Math.round(performance.now() - captureStart);
-  const robot = robotCapabilities(false);
-  robot.camera = whole() ? "head" : "fixed";
-  if (whole()) robot.look_limits_deg = { pan: [-44, 44], tilt: [0, 29] };
-  const head = reading?.whole?.body;
-  const sensors = {
-    pan_deg: head
-      ? angle(head, "idx11_head_joint1")
-      : (session.rig.gaze?.pan * 180) / Math.PI || 0,
-    tilt_deg: head
-      ? angle(head, "idx13_head_joint3")
-      : (session.rig.gaze?.tilt * 180) / Math.PI || 0,
-    arm: sim ? executor[arm].id : undefined,
-    posture: sim ? session.posture : undefined,
-    tcp_xyz_m: reading ? measuredTCP(executor[arm], reading) : undefined,
-    commanded_xyz_m: sim ? xyz(motion(t).p) : undefined,
-    gap_mm: reading ? Math.round(reading.width * 300) : undefined,
-    commanded_gap_mm: sim ? Math.round(motion(t).width * 300) : undefined,
-    contacts: reading?.fingerContacts ?? 0,
-    joints: reading?.q,
-  };
+async function taskTurn(stage, signal, trace, previous_request_error) {
+  const owner = session;
+  const feedback = owner.motion.feedback();
+  const { robot, sensors } = feedback;
   const data = {
-    instruction: loop.instruction,
     round: loop.round,
     attempt: loop.attempt,
-    history: loop.history.slice(),
-    calibration: frame.calibration,
-    assistance: frame.assistance,
-    robot,
-    sensors,
-    estimates: session.estimates,
-    last_path: session.last,
-    recent_motion: session.recentMotion,
-    rejection: session.rejection,
+    stage,
+    history: loop.history,
+    rejection: owner.rejection,
+    interrupted: owner.interrupted,
     previous_request_error,
   };
-  event("camera", {
-    round: loop.round,
-    mode: connection.perception,
-    sensors,
-    capture_ms,
-  });
-  log(
-    "第 " +
-      loop.round +
-      " 轮 · " +
-      perceptionLabel() +
-      " · " +
-      robot.camera +
-      " 640×480 · 取帧 " +
-      capture_ms +
-      " ms",
-    "SYS",
-  );
-  const owner = session;
+  if (session.visual) {
+    const start = performance.now();
+    session.frame = w.capture(connection.perception === "assisted");
+
+    const capture_ms = Math.round(performance.now() - start);
+    event("camera", {
+      round: loop.round,
+      mode: connection.perception,
+      sensors,
+      capture_ms,
+    });
+    log(
+      "第 " +
+        loop.round +
+        " 轮 · " +
+        perceptionLabel() +
+        " · " +
+        robot.camera +
+        " 640×480 · 取帧 " +
+        capture_ms +
+        " ms",
+      "SYS",
+    );
+  } else {
+    feedback.robot = { ...robot, friction };
+    data.objects = liveObservation(objects, true);
+    event("observation", {
+      stage,
+      round: loop.round,
+      sensors,
+      objects: data.objects,
+    });
+    log("第 " + loop.round + " 轮 · " + perceptionLabel(), "SYS");
+  }
   const wait = { start: performance.now(), receivedHeaders: false, signal };
-  owner.wait = wait;
+  if (session.visual) owner.wait = wait;
   try {
-    return await decideVisual(
+    return await owner.task.observe(
       connection,
       data,
-      frame.image,
+      feedback,
+      owner.frame,
       signal,
       trace,
       () => {
@@ -2289,93 +2273,15 @@ async function visionTurn(signal, trace, previous_request_error) {
     if (owner.wait === wait) owner.wait = null;
   }
 }
-function focusImage(result) {
-  let refs;
-  try {
-    refs = locate(session.frame, result, session.estimates);
-  } catch (e) {
-    return rejectMotion(e.message, result);
-  }
-  session.estimates = refs;
-  session.rejection = null;
-  event("visual_estimate", { estimates: refs });
-  if (!refs.target || !refs.destination) return loop.observe("observe");
-  // Bind only the local scorekeeper to the closest match. No simulator pose
-  // is substituted for a model waypoint, and the score stays off the wire.
-  if (!sim) {
-    const nearest = (isTray) =>
-      objects
-        .filter((o) => (o.kind === "tray") === isTray)
-        .sort((a, b) => distance(a) - distance(b))[0];
-    function distance(o) {
-      const point = o.kind === "tray" ? refs.destination : refs.target;
-      return Math.hypot(o.x * 0.3 - point[0], -o.z * 0.3 - point[1]);
-    }
-    const item = nearest(false),
-      bin = nearest(true);
-    if (!item || !bin)
-      return endLoop("当前工位缺少抓取物或托盘，无法建立抓放仿真");
-    targetId = item.id;
-    trayId = bin.id;
-    issued = {
-      instruction: loop.instruction,
-      planner: connection.mode,
-      model: connection.model,
-      goal: { skill: "pick_place", target: targetId, destination: trayId },
-    };
-  }
-  loop.observe("observe");
-}
-function startScan(result) {
-  const { pan_deg: pan, tilt_deg: tilt } = result;
-  if (
-    !whole() ||
-    ![pan, tilt].every(Number.isFinite) ||
-    Math.abs(pan) > 44 ||
-    tilt < 0 ||
-    tilt > 29
-  )
-    return rejectMotion("相机不支持该角度，请检查 look_limits_deg", result);
-  const from = { ...session.rig.gaze },
-    to = { pan: (pan * Math.PI) / 180, tilt: (tilt * Math.PI) / 180 };
-  const span = Math.max(
-    0.3,
-    Math.abs(from.pan - to.pan),
-    Math.abs(from.tilt - to.tilt),
-  );
-  session.scan = { from, to, span, elapsed: 0, start: t };
-  session.rejection = null;
-  playing = true;
-  prev = performance.now();
-  chrome();
-}
-function scanFrame(delta) {
-  const scan = session.scan;
-  scan.elapsed += delta;
-  const u = Math.min(1, scan.elapsed / scan.span),
-    v = u * u * (3 - 2 * u);
-  for (const k of ["pan", "tilt"])
-    session.rig.gaze[k] = scan.from[k] + (scan.to[k] - scan.from[k]) * v;
-  if (sim) {
-    t = scan.start + Math.min(scan.elapsed, scan.span + 0.2);
-    update();
-    const fault = wholeError(reading.whole);
-    if (fault) return endLoop(fault);
-  } else w.wholePose(gazePose(initialState, session.rig.gaze));
-  if (scan.elapsed >= scan.span + (sim ? 0.2 : 0)) {
-    playing = false;
-    session.scan = null;
-    loop.observe("observe");
-  }
-}
-function beginReturn() {
-  try {
-    plan = returnPath(executor[arm], t, motion(t), session.rig);
-  } catch (e) {
-    return endLoop("回位路径无法通过校验 · " + e.message);
-  }
+function playReturn() {
   session.returning = true;
-  addPathStep("松爪、抬升并回位");
+  addPathStep(
+    session.swap
+      ? "回位并检查两个落点"
+      : session.scan
+        ? "头部回位"
+        : "松爪、抬升并回位",
+  );
   loop.until = plan.until;
   event("return_start", { until: plan.until });
   log("开始回位 · 保留物体落点", "SYS");
@@ -2384,155 +2290,282 @@ function beginReturn() {
   prev = performance.now();
   chrome();
 }
-function checkHome() {
-  const deviation = whole()
-    ? homeErrors(reading.whole.body, initialState)
-    : {
-        position: Math.hypot(
-          ...xyz(reading.p).map((x, i) => x - xyz(home(arm))[i]),
-        ),
-        joint: Math.max(
-          0,
-          ...(executor[arm].initial ?? []).map((q, i) =>
-            Math.abs(q - reading.q[i]),
-          ),
-        ),
-      };
+function checkHome(deviation = controller.homeError(reading, executor[arm])) {
   event("return_end", { deviation });
-  if (!(
-    deviation.position <= 0.005 &&
-    deviation.joint <= 0.035 &&
-    (deviation.rotation ?? 0) <= 0.01
-  ))
-    return "回位误差超出容差，请检查仿真记录";
-  return "";
+  return atHome(deviation) ? "" : "回位误差超出容差，请检查仿真记录";
 }
 function finishReturn() {
   const problem = checkHome();
   if (problem) return endLoop(problem);
-  if (!reading.grasped || reading.stable < 1)
-    return endLoop("机器人已回位，抓放未通过独立验收");
+  if (session.swap) {
+    const { score } = session.swap;
+    const passed = score.passed(sim) && reading.settledFor >= 1;
+    event("swap_result", {
+      passed,
+      stable_ms: Math.round(reading.settledFor * 1000),
+      errors_mm: score.matches.map((o, i) =>
+        Math.hypot(
+          o.x * 300 - score.goals[i][0] * 1000,
+          -o.z * 300 - score.goals[i][1] * 1000,
+        ),
+      ),
+    });
+    if (!passed) return endLoop("已回位，但两个物体未在对方原位稳定放置");
+  }
+  completeTask(true);
+}
+function completeTask(homeChecked = false) {
+  if (sim && !homeChecked) {
+    const issue = checkHome();
+    if (issue) return endLoop(issue);
+  }
+  const task = session.task;
+  if (task?.checks) {
+    task.results = evaluateChecks(
+      task.checks,
+      session.initial,
+      liveObservation(objects, true),
+      session.visual,
+    );
+    event("position_checks", { results: task.results });
+    if (!task.results.every((c) => c.passed))
+      return endLoop("已回位，指定的位置验收未通过");
+  }
   session.finished = true;
-  event("completed", { attempt: loop.attempt });
+  event("completed", {
+    attempt: loop.attempt,
+    answer: task?.answer,
+    criteria: task?.criteria,
+  });
   loop = null;
   playing = false;
-  log("抓放验收通过 · 已回到初始位姿", "DONE");
+  log(
+    task
+      ? task.answer +
+          " · " +
+          (task.results ? "位置验收通过" : "模型确认完成") +
+          " · 已回位"
+      : "交换验收通过 · 已回到初始位姿",
+    "DONE",
+  );
   recordResult(target());
   chrome();
 }
-function placed() {
-  return !!(
-    reading?.grasped &&
-    reading.stable >= 1 &&
-    (!whole() ||
-      (!wholeError(reading.whole) && reading.whole.docking_error_m <= 0.005))
-  );
-}
-function rejectMotion(reason, proposal, detail) {
-  session.rejection = { reason, proposal, detail };
+function rejectMotion(reason, proposal, detail, system = 1) {
+  session.rejection = { reason, proposal, detail, system };
   event("plan_rejected", session.rejection);
-  log(reason + " · 交回模型调整", "WARN");
+  log(reason + (loop.remote ? " · 交回模型调整" : " · 重新选择路径"), "WARN");
   loop.observe("blocked");
 }
-function actOnMotion(result) {
-  const run = loop;
-  if (result.action === "goal") {
-    issued = result.packet;
-    targetId = issued.goal.target;
-    trayId = issued.goal.destination;
-    event("goal", { goal: issued.goal });
-    return run.observe("ready");
-  }
-  if (result.action === "finish") {
-    if (!sim || (!session.visual && !placed()))
-      return rejectMotion("尚未完成实际抓放或未连续稳定 1 秒", result);
-    return beginReturn();
-  }
-  if (session.visual) {
-    if (result.action === "look") return startScan(result);
-    if (result.action === "focus") return focusImage(result);
-    if (!session.estimates?.target || !session.estimates?.destination)
-      return rejectMotion("请先通过 focus 定位物体和放置区域", result);
-  }
-  const posture = result.posture ?? session.posture;
-  const proposal = {
-    ...result,
-    arm:
-      result.arm ??
-      (sim || executor.length === 1 ? executor[arm].id : undefined),
-    posture,
+function exchangeTurn(items) {
+  const state = session.swap.state;
+  if (!state) return localPair(loop.instruction, items);
+  if (exchanged(state)) return { action: "finish" };
+  const candidates = routes(state, executor);
+  if (!candidates.length)
+    throw Error("当前没有可达的交换路径，请检查物体、托盘位置与夹爪开度");
+  return { action: "transfer", ...candidates[0] };
+}
+function bindExchange(result) {
+  const swap = session.swap;
+  const ids = result.ids;
+  if (!Array.isArray(ids) || ids.length !== 2 || new Set(ids).size !== 2)
+    throw Error("请选择两个不同的交换物体");
+  const pair = ids.map((id) => {
+    const o = find(id);
+    if (!o || o.kind === "tray") throw Error("交换对象必须是可移动物体");
+    return {
+      center: [o.x * 0.3, -o.z * 0.3, o.h * 0.15],
+      height: o.h * 0.3,
+      width: o.w * 0.3,
+      depth: o.d * 0.3,
+    };
+  });
+  const surface = [tray().x * 0.3, -tray().z * 0.3, 0.059 * 0.3];
+  // Never overwrite the original ground-truth goals after physics has begun.
+  if (sim) throw Error("搬运已启动，请用 source_xyz_m 修正抓取中心");
+  swap.score = exchangeScore(objects, pair, ids);
+  swap.state = exchangeState(pair, surface);
+  const items = swap.score.matches.map((o) => o.id);
+  targetId = items[0];
+  issued = {
+    instruction: loop.instruction,
+    planner: connection.mode,
+    model: connection.model,
+    goal: { skill: "swap", items },
   };
-  const options = robotCapabilities();
-  if (
-    !options.postures.includes(posture) ||
-    !options.arms.some((g) => g.id === proposal.arm) ||
-    (sim && result.dock_s !== undefined)
-  )
-    return rejectMotion(
-      "请使用当前可用的手臂与姿态，只有首次运动可指定停靠时长",
-      proposal,
-    );
-  const candidates =
-    sim || !whole()
-      ? executor
-      : posture === "forward"
-        ? forwardGroups(stationGroups)
-        : stationGroups;
+  event("goal", { goal: issued.goal });
+  session.rejection = null;
+  loop.observe("ready");
+}
+function actOnExchange(result) {
+  const run = loop,
+    swap = session.swap;
+
+  if (result.action === "pair") {
+    if (!tray()) return endLoop("交换任务需要一个空托盘作为中转区");
+    try {
+      return bindExchange(result);
+    } catch (e) {
+      return endLoop(e.message);
+    }
+  }
+  const { state, score } = swap;
+  if (result.action === "finish") {
+    if (!state || !exchanged(state))
+      return rejectMotion("两个物体尚未完成交换", result);
+    sim.watchPlacement(score.matches.map((o, i) => [o, score.goals[i]]));
+    const hold = motion(t);
+    const rig = session.rig;
+    if (whole()) {
+      rig.withdraw = t + 0.2;
+      rig.reverseSeconds = Math.max(1.4, executor[arm].minDock);
+    }
+    plan = {
+      trace: [],
+      command: () => hold,
+      until: whole() ? rig.withdraw + rig.reverseSeconds + 0.6 : t + 1.2,
+    };
+    return playReturn();
+  }
+  if (!state || result.action !== "transfer")
+    return rejectMotion("请先定位两个物体，再选择搬运路径", result);
   let next;
   try {
-    next = compileMotion(candidates, proposal, {
-      time: t,
-      previous: sim ? motion(t) : undefined,
-      target: session.visual ? undefined : target(),
-      tray: session.visual ? undefined : tray(),
-      docked: !!sim,
-      references: session.visual ? session.estimates : undefined,
-    });
+    next = compileTransfer(state, executor, result, t, !!sim);
   } catch (e) {
     if (!(e instanceof PathError)) throw e;
-    return rejectMotion(e.message, proposal, e.detail);
+    rememberRejection(state, result);
+    return rejectMotion(e.message, result, e.detail);
   }
+  const object = score.matches[next.object];
+  targetId = object.id;
+  arm = next.arm;
   if (!sim) {
-    executor = candidates;
-    arm = next.arm;
-    session.posture = posture;
     session.dockEnd = next.dockSeconds;
+    for (const k of [...issued.goal.items, trayId, "robot"]) hidden.delete(k);
     sim = dynamics(
       mj,
       objects,
-      bases(type),
+      bases(),
       friction,
-      target(),
+      object,
       home(arm),
       tray(),
-      whole()
-        ? { ...next.group, dockSeconds: next.dockSeconds, rig: session.rig }
-        : activeRobot(),
+      controller.drive(next.group, session.rig, next.dockSeconds),
       true,
     );
-    event("accepted", {
-      resources: next.binding,
-      group: next.group.id,
-      frame: "world_z_up",
-    });
-    if (!session?.visual)
-      for (const k of [targetId, trayId, "robot"]) hidden.delete(k);
-    tree();
   }
-  if (result.action === "retry") run.attempt++;
-  if (session.rejection) corrections++;
+  sim.selectTransfer(next.group, object, next.goal);
+  if (session.rejection) {
+    corrections++;
+    run.attempt++;
+  }
   session.rejection = null;
-  session.last = proposal;
-  session.interrupted = false;
+  session.last = result;
+  swap.current = next.object;
   plan = next;
   run.until = next.until;
+  const label =
+    (executor.length === 1 ? "机械臂" : armName()) +
+    " · " +
+    result.from +
+    " → " +
+    result.to;
+  log(addPathStep(label), "SYS");
+  event("transfer", {
+    resources: next.binding,
+    proposal: result,
+    points: next.points,
+    until: next.until,
+    group: next.group.id,
+  });
+  tree();
+  trace();
+  playing = true;
+  prev = performance.now();
+  chrome();
+}
+function finishTransfer() {
+  const { state, score, current } = session.swap;
+  const move = session.last;
+  if (reading.grasped && reading.peak > 0.04) score.lifted.add(current);
+  state.lastContact = {
+    both_fingers: reading.held,
+    released: reading.fingerContacts === 0,
+  };
+  if (!reading.grasped || reading.stable < 1)
+    return endLoop("搬运未稳定落位，请检查夹持与中转区");
+  state.at[current] = move.to;
+  state.moves.push({ from: move.from, to: move.to, arm: move.arm });
+  event("transfer_end", {
+    from: move.from,
+    to: move.to,
+    contacts: state.lastContact,
+  });
+  loop.observe("feedback");
+}
+
+function actOnMotion(result) {
+  const { task, motion: runner } = session;
+  let intent;
+  try {
+    intent = task.accept(result, session.frame);
+    if (result.landmarks) event("landmarks", { landmarks: task.landmarks });
+  } catch (e) {
+    return rejectMotion(e.message, result, undefined, 2);
+  }
+  if (intent.action === "observe") {
+    session.rejection = null;
+    return loop.observe("observe");
+  }
+  let accepted;
+  try {
+    accepted = runner.submit(
+      intent,
+      task.references(
+        session.visual ? undefined : liveObservation(objects, true),
+      ),
+    );
+  } catch (e) {
+    if (!(e instanceof PathError)) throw e;
+    return rejectMotion(e.message, intent, e.detail);
+  }
+  if (!accepted) return completeTask();
+  sim = runner;
+  executor = runner.groups;
+  arm = runner.arm;
+  plan = accepted.plan;
+  session.scan = accepted.scan;
+  if (accepted.first) {
+    event("accepted", {
+      resources: plan.binding,
+      group: runner.group.id,
+      frame: "world_z_up",
+    });
+    hidden.delete("robot");
+    tree();
+  }
+  if (intent.action === "retry") loop.attempt++;
+  if (session.rejection) corrections++;
+  session.rejection = null;
+  session.interrupted = false;
+  if (intent.action === "return_home") return playReturn();
+  loop.until = plan.until;
   const name = addPathStep(
-    (result.action === "retry" ? "重试 · " : "") +
-      proposal.points.length +
-      " 个路径点",
+    labels[intent.action] +
+      (intent.points ? " · " + intent.points.length + " 个路径点" : ""),
   );
-  event("path", { proposal, until: run.until, attempt: run.attempt });
-  log(next.group.id + " · " + name, "SYS");
+  event(accepted.scan ? "head_motion" : "path", {
+    proposal: intent,
+    until: plan.until,
+    attempt: loop.attempt,
+  });
+  if (plan.timings?.length) {
+    event("retimed", { timings: plan.timings });
+    log("按关节或夹爪限速延长 " + plan.timings.length + " 段运动时间", "SYS");
+  }
+  log(runner.group.id + " · " + name, "SYS");
   trace();
   prev = performance.now();
   playing = true;
@@ -2542,9 +2575,10 @@ async function decideNext(stage, signal, previousFailure) {
   playing = false;
   chrome();
   const { round, instruction, attempt, history } = loop;
-  const items = session?.visual ? undefined : liveObservation(objects);
   const traceCloud = cloudLogger("第 " + round + " 轮");
-  if (session?.visual) return visionTurn(signal, traceCloud, previousFailure);
+  if (loop.remote) return taskTurn(stage, signal, traceCloud, previousFailure);
+  const items = liveObservation(objects);
+  if (session?.swap) return exchangeTurn(items);
   if (stage === "goal") {
     log("第 " + round + " 轮 · 解析抓放指令", "SYS");
     const packet = await requestGoal(
@@ -2553,12 +2587,11 @@ async function decideNext(stage, signal, previousFailure) {
       items,
       signal,
       traceCloud,
-      loop.remote ? robotCapabilities() : undefined,
-      loop.selectedGoal,
     );
     if (packet.action === "stop") return packet;
     return { action: "goal", packet };
   }
+
   const feedback = {
     previous_request_error: previousFailure,
     sim_ms: Math.round(t * 1000),
@@ -2573,34 +2606,12 @@ async function decideNext(stage, signal, previousFailure) {
     mass_kg: target().mass ?? 0.12,
     corrections,
     docking_error_m: reading?.whole?.docking_error_m,
-    error: session?.rejection?.reason || error || undefined,
-    ...(session
-      ? {
-          references: anchors(target(), tray()),
-          target_speed_m_s: reading?.speed,
-          target_rotation_rad_s: reading?.angularSpeed,
-          previous_path_interrupted: !!session.interrupted,
-          last_path: session.last,
-          rejection: session.rejection,
-          placed: placed(),
-          tcp_xyz_m: reading ? measuredTCP(executor[arm], reading) : undefined,
-          commanded_xyz_m: sim ? xyz(motion(t).p) : undefined,
-          commanded_width_mm: sim
-            ? Math.round(motion(t).width * 300)
-            : undefined,
-          joints: reading?.q,
-          posture: sim ? session.posture : undefined,
-          remaining_requests: maxRounds - round,
-        }
-      : {}),
+    error: error || undefined,
   };
-  const allowed_actions = session
-    ? ["move", "retry", "finish", "ask_user", "stop"]
-    : actionsFor(stage, feedback);
+  const allowed_actions = actionsFor(stage, feedback);
   const observation = {
     instruction,
     goal: issued.goal,
-    capabilities: session ? robotCapabilities() : undefined,
     round,
     attempt,
     stage,
@@ -2623,13 +2634,7 @@ async function decideNext(stage, signal, previousFailure) {
       : `第 ${round} 轮 · 接触 ${feedback.contacts}/2 · 高度 ${Math.round((feedback.height_m ?? 0) * 1000)} mm`,
     "SYS",
   );
-  const action = await decideAction(
-    connection,
-    observation,
-    signal,
-    traceCloud,
-  );
-  return typeof action === "string" ? { action } : action;
+  return { action: offlineAction(observation) };
 }
 
 function applyDecision(result) {
@@ -2651,6 +2656,7 @@ function applyDecision(result) {
     return reportRecovery(run.notice);
   }
   if (run.remote) return actOnMotion(result);
+  if (session?.swap) return actOnExchange(result);
   switch (action) {
     case "goal":
     case "approach":
@@ -2765,17 +2771,23 @@ function applyDecision(result) {
 function reachCheckpoint() {
   if (session) {
     playing = false;
-    if (session.returning) return finishReturn();
-    if (session.visual) {
-      const recent = (session.recentMotion ??= []);
-      recent.push({
-        tcp_xyz_m: measuredTCP(executor[arm], reading),
-        gap_mm: Math.round(reading.width * 300),
-        contacts: reading.fingerContacts,
-      });
-      if (recent.length > 5) recent.shift();
+    if (session.swap)
+      return session.returning ? finishReturn() : finishTransfer();
+    session.scan = false;
+    let feedback;
+    try {
+      feedback = session.motion.checkpoint();
+    } catch (e) {
+      if (e instanceof PathError)
+        return rejectMotion(e.message, session.motion.last, e.detail);
+      throw e;
     }
-    return loop.observe("feedback");
+    if (feedback.deviation) {
+      const issue = checkHome(feedback.deviation);
+      if (issue) return endLoop(issue);
+    }
+    if (session.returning) return completeTask(true);
+    return loop.observe(feedback.stage);
   }
   if (!complete()) {
     loop.observe(milestones.get(t));
@@ -2786,7 +2798,7 @@ function reachCheckpoint() {
     error &&
     loop.attempt === 1 &&
     Math.abs(target().y) < 0.006 &&
-    (!whole() || !wholeError(reading.whole))
+    !controller.fault(reading)
   ) {
     loop.observe("failed");
     return;
@@ -2797,10 +2809,10 @@ function reachCheckpoint() {
 
 function language() {
   show(
-    "输入抓放指令",
+    connection.mode === "local" ? "输入抓放指令" : "输入任务指令",
     '<div class="between planmode"><span>' +
       perceptionLabel() +
-      (connection.mode === "chat" ? " · " + esc(connection.model) : "") +
+      (connection.model ? " · " + esc(connection.model) : "") +
       "</span>" +
       btn("connection", ic("sliders", 15) + "配置服务") +
       "</div>" +
@@ -2827,7 +2839,7 @@ function language() {
           esc(new URL(connection.url).host) +
           (visual()
             ? " 发送指令、" +
-              (whole() ? "头部" : "工位") +
+              (r().camera.kind === "head" ? "头部" : "工位") +
               "相机画面和传感器反馈"
             : " 发送指令与仿真真值") +
           "</p>") +
@@ -2843,13 +2855,17 @@ function language() {
     apply = $("accept");
   const sentence = (a, b) =>
     a && b ? "把" + a.name + " #" + a.id + " 放入" + b.name + " #" + b.id : "";
-  if (visual()) {
-    modal.querySelector(".refs")?.remove();
+  if (connection.mode !== "local") {
+    if (visual()) modal.querySelector(".refs")?.remove();
     ask.hidden = true;
     modal.querySelector('[data-action="task"]').hidden = true;
-    input.placeholder = "例如，把橙色方块放到灰色托盘里";
+    input.placeholder = "例如，观察桌面并描述物体的相对位置";
+    input.setAttribute("aria-label", "任务指令");
   }
-  input.value = visual() ? visualDraft : draft || sentence(target(), tray());
+  input.value = visual()
+    ? visualDraft
+    : draft || (connection.mode === "local" ? sentence(target(), tray()) : "");
+  ask.hidden = connection.mode !== "local" || wantsExchange(input.value);
   input.focus();
   input.setSelectionRange(input.value.length, input.value.length);
   let packet,
@@ -2860,7 +2876,7 @@ function language() {
     else draft = input.value;
     pending?.abort();
     notice.textContent = "";
-    ask.hidden = visual();
+    ask.hidden = connection.mode !== "local" || wantsExchange(input.value);
     ask.disabled = false;
     $("startLoop").disabled = false;
     exec.hidden = apply.hidden = true;
@@ -2884,13 +2900,24 @@ function language() {
   for (const b of modal.querySelectorAll("[data-ref]"))
     b.onclick = () => {
       const o = find(b.dataset.ref);
+      if (connection.mode !== "local") {
+        input.setRangeText(
+          " #" + o.id + " ",
+          input.selectionStart,
+          input.selectionEnd,
+          "end",
+        );
+        clear();
+        input.focus();
+        return;
+      }
       if (o.kind === "tray") dest = o;
       else source = o;
       input.value = sentence(source, dest);
       clear();
     };
   ask.onclick = async () => {
-    if (visual()) return;
+    if (connection.mode !== "local") return;
     clear();
     const ac = (pending = new AbortController());
     ask.disabled = true;
@@ -2909,9 +2936,7 @@ function language() {
       packet = result;
       const a = snapshot.find((o) => o.id === packet.goal.target),
         b = snapshot.find((o) => o.id === packet.goal.destination);
-      const { group } = whole()
-        ? planStation(stationGroups, snapshot, a, b).plan
-        : planPick(executor, snapshot, a, b);
+      const { group } = controller.preview(snapshot, a, b).plan;
       notice.className = "success";
       notice.textContent =
         a.name +
@@ -2968,16 +2993,38 @@ function language() {
 }
 function currentGoal() {
   return (
-    issued?.goal || {
-      skill: "pick_place",
-      target: targetId,
-      destination: trayId,
-    }
+    issued?.goal ||
+    (connection.mode !== "local"
+      ? null
+      : {
+          skill: "pick_place",
+          target: targetId,
+          destination: trayId,
+        })
   );
 }
+const eventLayers = {
+  retimed: 1,
+  control_fault: 0,
+  instruction: 2,
+  goal: 2,
+  decision: 2,
+  completed: 2,
+  position_checks: 2,
+  landmarks: 2,
+  plan_rejected: 1,
+  accepted: 1,
+  path: 1,
+  head_motion: 1,
+  return_start: 1,
+  transfer_end: 1,
+  return_end: 0,
+  camera: 0,
+};
 function event(kind, detail = {}) {
   events.push({
     type: kind,
+    system: eventLayers[kind],
     sequence: events.length + 1,
     sim_ms: Math.round(t * 1000),
     ...detail,
@@ -3012,13 +3059,24 @@ function protocol() {
     reason: error || undefined,
     stage: session ? loop?.stage || session.steps.at(-1)?.name : stages[step()],
     corrections,
-    result: reading
+    result: session?.task
       ? {
-          bilateral: reading.grasped,
-          peak_m: reading.peak,
-          stable_ms: Math.round(reading.stable * 1000),
+          answer: session.task.answer,
+          criteria: session.task.criteria,
+          verification: session.task.results
+            ? "position_checks"
+            : session.finished
+              ? "model"
+              : undefined,
+          checks: session.task.results,
         }
-      : undefined,
+      : reading
+        ? {
+            bilateral: reading.grasped,
+            peak_m: reading.peak,
+            stable_ms: Math.round(reading.stable * 1000),
+          }
+        : undefined,
     binding: {
       profile: activeRobot()?.name || r().code,
       group: g.id,
@@ -3038,8 +3096,16 @@ function protocol() {
     },
     resources: resourceMap(executor),
     whole: whole()
-      ? { urdf: g2Source, joint_order: jointNames, feedback: reading?.whole }
+      ? {
+          urdf: controller.station.source,
+          joint_order: controller.station.joints,
+          feedback: reading?.whole,
+        }
       : undefined,
+    final_objects:
+      session?.task && !loop && !session.visual
+        ? liveObservation(objects, true)
+        : undefined,
     request: issued || undefined,
     events,
   };
@@ -3139,7 +3205,7 @@ function dispatch(a, v) {
       break;
     }
     case "sourceInfo": {
-      const s = g2Source,
+      const s = controller.station.source,
         c = s.collisions;
       show(
         "智元 G2 · URDF 模型",
@@ -3184,23 +3250,11 @@ function dispatch(a, v) {
       if (playing) {
         playing = false;
         event("paused");
+      } else if (session?.swap && v !== "preview") {
+        return startLoop(events[0].instruction);
       } else if (v !== "preview" && shouldPlan()) {
-        if (visual())
-          return visualDraft.trim()
-            ? startLoop(visualDraft.trim())
-            : language();
-        if (!target() || !tray()) return language();
-        return startLoop(
-          "把" +
-            target().name +
-            " #" +
-            targetId +
-            " 放入" +
-            tray().name +
-            " #" +
-            trayId,
-          currentGoal(),
-        );
+        const text = (visual() ? visualDraft : draft).trim();
+        return text ? startLoop(text) : language();
       } else if (check()) {
         if (t) event("resumed");
         playing = true;
@@ -3209,6 +3263,7 @@ function dispatch(a, v) {
       chrome();
       break;
     case "step":
+      if (connection.mode !== "local" || session?.swap) return;
       playing = false;
       if (check()) {
         t = step() === 5 ? demoEnd() : ends[step() + 1];
@@ -3328,20 +3383,16 @@ function dispatch(a, v) {
             whole(),
           ) +
           item("urdf", "", "boxes", "导入 URDF", "关节试动与执行组绑定") +
-          (custom ? ["custom", "6", "7", "2"] : ["6", "7", "2"])
+          Object.keys(robots)
+            .filter((k) => !isStation(k) && (k !== "custom" || custom))
+            .sort((a, b) => (robots[b].count ?? 100) - (robots[a].count ?? 100))
             .map((k) =>
               item(
                 "profile",
                 k,
                 "bot",
                 robots[k].code + " · " + robots[k].name,
-                k === "custom"
-                  ? "URDF · 关节位置伺服"
-                  : k === "2"
-                    ? "双执行组 · 自动选臂，单臂执行"
-                    : k === "6"
-                      ? "固定基座 · 平行夹爪"
-                      : "冗余臂姿态 · 平行夹爪",
+                robots[k].description,
                 k === type,
               ),
             )
@@ -3406,7 +3457,16 @@ function dispatch(a, v) {
     case "skills":
       show(
         "技能库",
-        item("task", "", "path", "抓取与放置", "pick_place · 当前任务", true) +
+        (connection.mode === "local"
+          ? item("task", "", "path", "抓取与放置", "离线演示", true)
+          : item(
+              "language",
+              "",
+              "brain",
+              "自主任务",
+              "观察、规划与反馈",
+              true,
+            )) +
           item(
             "help",
             "physics",
@@ -3501,7 +3561,9 @@ function dispatch(a, v) {
             r().code + " · " + r().name,
             "切换本体配置",
           ) +
-          item("task", "", "target", "任务目标", "绑定抓取物体与托盘") +
+          (connection.mode === "local"
+            ? item("task", "", "target", "任务目标", "绑定抓取物体与托盘")
+            : "") +
           item(
             "configGrid",
             "",
@@ -3544,7 +3606,7 @@ function dispatch(a, v) {
                   "　" +
                   h.robot +
                   " · " +
-                  h.task +
+                  esc(h.task) +
                   '</b><div class="minor">' +
                   h.at +
                   "　扰动 " +
@@ -3731,7 +3793,8 @@ $("reader").onchange = async (e) => {
   try {
     const j = JSON.parse(await e.target.files[0].text());
     if (
-      !["2", "6", "7", "custom", "g2"].includes(j.type) ||
+      typeof j.type !== "string" ||
+      !Object.hasOwn(robots, j.type) ||
       ![0, 1, 2, 3].includes(j.sceneId) ||
       j.objects.length > 60
     )
@@ -3853,13 +3916,17 @@ function frame(now) {
   prev = now;
   if (session?.wait) updateVisionWait(now);
   if (jog) jogStep(dt);
-  else if (playing && session?.scan) scanFrame(dt * speed);
   else if (playing) {
     t = Math.min(loop?.until ?? demoEnd(), t + dt * speed);
-    update();
-    const fault = session && whole() && t > 0 ? wholeError(reading?.whole) : "";
-    if (fault) endLoop(fault);
-    else if (loop && t === loop.until) reachCheckpoint();
+    try {
+      update();
+      if (loop && t === loop.until) reachCheckpoint();
+    } catch (e) {
+      if (session?.motion) reading = session.motion.reading;
+      t = reading?.time ?? 0;
+      event("control_fault", { reason: e.message });
+      endLoop(e.message);
+    }
   }
   w.refresh();
   requestAnimationFrame(frame);

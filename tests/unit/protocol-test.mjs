@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import {
-  decideVisual,
+  decideTask,
   plannerEndpoint,
   requestGoal,
   validateConfig,
@@ -162,13 +162,14 @@ try {
   const c = { mode: "chat", model: "fixture", key: "test-private", url };
   const scene = {
     instruction: "寻找方块",
+    robot: { arms: [], postures: [], look_limits_deg: {} },
     objects,
     goal: expected,
     assistance: { depth_mm: [[10]] },
   };
   const frame = "data:image/jpeg;base64,dGVzdA==";
   await assert.rejects(
-    decideVisual(
+    decideTask(
       { ...c, perception: "vision", url: url + "/no-images" },
       scene,
       frame,
@@ -178,13 +179,13 @@ try {
   assert.equal(refusedImages, 1);
   assert.equal(
     (
-      await decideVisual(
+      await decideTask(
         { mode: "http", perception: "vision", url: url + "/camera" },
         scene,
         frame,
       )
     ).action,
-    "look",
+    "move_head",
   );
   const messages = [];
   const record = (message) => messages.push(message);

@@ -7,11 +7,13 @@ import {
 } from "../../src/planning/loop.js";
 import {
   PlanningInterruption,
-  decideAction,
+  offlineAction,
   validateGoal,
-  validateDecision,
 } from "../../src/planning/planner.js";
 
+import { taskDecision } from "../../src/planning/actions.js";
+const validateDecision = (raw) =>
+  taskDecision(raw, { robot: { actions: ["move_tcp", "finish", "retry"] } });
 for (const bad of [
   { action: "move", joints: [], points: [] },
   { action: "release" },
@@ -67,10 +69,7 @@ for (const [stage, contacts, friction, expected] of [
 ]) {
   const feedback = { contacts, friction };
   assert.equal(
-    await decideAction(
-      { mode: "local" },
-      { feedback, allowed_actions: actionsFor(stage, feedback) },
-    ),
+    offlineAction({ feedback, allowed_actions: actionsFor(stage, feedback) }),
     expected,
   );
 }
@@ -107,7 +106,7 @@ limited.cancel();
 // Reproduce HTTP 200 arriving early while the model is still generating JSON.
 // The fixture never makes a network request and never supplies a credential.
 const { mock } = await import("node:test");
-const { decideVisual, visionOptions } =
+const { decideTask, visionOptions } =
   await import("../../src/planning/planner.js");
 const flash = {
   mode: "chat",
@@ -132,11 +131,13 @@ try {
       destination: [0, 0.2, 0.08],
     };
     const turn = (signal, headers) =>
-      decideVisual(
+      decideTask(
         config,
         {
           instruction: "抓放",
-          estimates,
+          landmarks: estimates,
+          stage: "feedback",
+          robot: { arms: [], postures: [] },
           round: 2,
           history: [{ action: "focus" }],
         },
@@ -147,11 +148,8 @@ try {
       );
     let wire;
     let answer = {
-      action: "cube",
-      target_px: [112, 156],
-      destination_px: [318, 367],
-      clearance_m: 0.04,
-      destination_surface_m: 0.01,
+      action: "observe",
+      landmarks: [{ name: "a", px: [112, 156], measure: "cube" }],
     };
     globalThis.fetch = async (_, options) => {
       wire = JSON.parse(options.body);
@@ -165,27 +163,30 @@ try {
       };
     };
     const initial = (extra = {}, cfg = {}) =>
-      decideVisual(
+      decideTask(
         { ...config, ...cfg },
         {
           round: 1,
-          robot: { camera: "head" },
+          stage: "start",
+          robot: { camera: "head", arms: [], postures: [] },
           assistance: { depth_mm: [[1]], regions: [] },
           ...extra,
         },
         jpeg,
       );
     const focus = await initial();
-    assert.ok(focus.quickCube);
+    assert.deepEqual(focus, answer);
     assert.equal(wire.thinking.type, "disabled");
     assert.equal(wire.messages[1].content[1].image_url.url, jpeg);
     const firstPayload = JSON.parse(wire.messages[1].content[0].text);
-    assert.ok(!firstPayload.robot && !firstPayload.assistance?.depth_mm);
+    assert.ok(
+      firstPayload.robot.actions.includes("move_tcp") && !firstPayload.missing,
+    );
     assert.equal(!!firstPayload.assistance, perception === "assisted");
     answer = { action: "move", points: [{ duration_s: 1 }] };
-    await assert.rejects(initial(), /复核/);
+    assert.equal((await initial()).action, "move_tcp");
     // An uncertain initial read must never enter the motion executor.
-    // Retry once using a fresh observation and the original localizer.
+    // Retry once using a fresh observation.
     answer = { action: "review" };
     const reviewed = Promise.withResolvers();
     const reviewLoop = new ControlLoop(
@@ -198,20 +199,17 @@ try {
     await reviewLoop.observe("observe");
     assert.equal(reviewLoop.history.length, 0);
     assert.equal(reviewLoop.paused, false);
-    answer = { action: "focus", target_px: [1, 1], grasp_z_m: 0.03 };
-    mock.timers.tick(1);
+    answer = { action: "observe" };
+    mock.timers.tick(1001);
     assert.deepEqual(await reviewed.promise, answer);
     assert.equal(reviewLoop.round, 2);
     assert.equal(wire.reasoning_effort, "low");
-    assert.equal(
-      JSON.parse(wire.messages[1].content[0].text).stage,
-      "localize",
-    );
+    assert.equal(JSON.parse(wire.messages[1].content[0].text).stage, "start");
     for (const args of [
       [{ round: 2 }],
       [{ rejection: {} }],
       [{ previous_request_error: "retry" }],
-      [{ estimates }],
+      [{ landmarks: estimates }],
       [{}, { visionEffort: "low" }],
     ]) {
       await initial(...args);
@@ -228,9 +226,9 @@ try {
       assert.equal(request.thinking.type, "enabled");
       assert.equal(request.reasoning_effort, "low");
       const data = JSON.parse(request.messages[1].content[0].text);
-      assert.equal(data.stage, "plan_motion");
-      assert.deepEqual(data.missing, []);
-      assert.match(request.messages[0].content, /Localization is COMPLETE/);
+      assert.equal(data.stage, "feedback");
+      assert.ok(!data.missing);
+      assert.match(request.messages[0].content, /move_tcp/);
       options.signal.addEventListener("abort", () =>
         body.reject(options.signal.reason),
       );
@@ -250,7 +248,7 @@ try {
         ],
       }),
     );
-    assert.equal((await work).action, "move");
+    assert.equal((await work).action, "move_tcp");
     assert.equal(messages.at(-1).timeout_ms, 120000);
     assert.equal(typeof messages.at(-1).headers_ms, "number");
     for (const cancel of [false, true]) {
@@ -301,8 +299,9 @@ console.log(
 
 // Project a 72 mm cube from 792 mm above the table. The camera sees
 // its top as 24x24 pixels at a table-plane scale of 3.3 mm/px.
-const { measureCube, locate } =
-  await import("../../src/planning/perception.js");
+const { resolveLandmarks } = await import("../../src/planning/tasks/locate.js");
+const locate = (frame, { target_px }) =>
+  resolveLandmarks(frame, [{ name: "target", px: target_px, measure: "cube" }]);
 function topFrame({
   width = 24,
   assisted = false,
@@ -321,21 +320,15 @@ function topFrame({
   return {
     calibration: { origin_m: [0, 0, 0.792] },
     unproject,
-    measureCube: (px) => measureCube(rgb, px, unproject, 0.792, assisted),
+    pixels: () => rgb,
+    assistance: assisted ? {} : undefined,
   };
 }
-const cubeFocus = {
-  quickCube: true,
-  target_px: [103, 108],
-  destination_px: [320, 350],
-  clearance_m: 0.04,
-  destination_surface_m: 0.01,
-};
+const cubeFocus = { target_px: [103, 108] };
 for (const assisted of [true, false]) {
   const refs = locate(topFrame({ assisted }), cubeFocus);
   assert.ok(Math.abs(refs.target[2] - 0.036) < 0.0001);
   assert.ok(Math.hypot(...refs.target.slice(0, 2)) < 0.0001);
-  assert.ok(Math.abs(refs.destination[2] - 0.076) < 0.0001);
 }
 for (const config of [
   { width: 11 },
@@ -345,7 +338,62 @@ for (const config of [
   assert.throws(() => locate(topFrame(config), cubeFocus), /重新定位/);
 }
 assert.throws(
-  () => locate(topFrame(), { ...cubeFocus, clearance_m: 0 }),
-  /复核/,
+  () => resolveLandmarks(topFrame(), [{ name: "home", xyz_m: [0, 0, 0] }]),
+  /地标/,
 );
 console.log("PASS initial visual measurement, depth and uncertainty checks");
+
+// A point at the edge, on the shaded front, or on a missing depth sample
+// should still identify the same top without asking for another frame.
+for (const assisted of [false, true]) {
+  const frame = topFrame({ assisted });
+  const project = frame.unproject;
+  frame.unproject = ([x, y], z) => {
+    if (assisted && z === undefined && y === 124) throw Error("depth missing");
+    return project([x, y], z);
+  };
+  for (const target_px of [
+    [98, 114],
+    [113, 124],
+    [110, 132],
+  ]) {
+    const refs = locate(frame, { ...cubeFocus, target_px });
+    assert.ok(Math.abs(refs.target[2] - 0.036) < 0.0001);
+    assert.ok(Math.hypot(...refs.target.slice(0, 2)) < 0.0001);
+  }
+  assert.throws(
+    () => locate(frame, { ...cubeFocus, target_px: [160, 160] }),
+    /重新定位/,
+  );
+}
+// Overlapping fits of a shaded rim are not two separate objects.
+const bevel = topFrame({ width: 0 });
+for (let y = 100; y <= 112; y++)
+  for (let x = 100; x <= 112; x++)
+    bevel.pixels()[4 * (640 * y + x)] = y === 100 ? 230 : y === 112 ? 250 : 240;
+const bevelRefs = locate(bevel, { ...cubeFocus, target_px: [106, 100] });
+assert.ok(Math.abs(bevelRefs.target[2] - 0.0203) < 0.0005);
+const adjacent = topFrame();
+for (let y = 100; y < 124; y++)
+  for (let x = 130; x < 154; x++)
+    adjacent.pixels()[4 * (640 * y + x) + 2] = 220;
+assert.throws(
+  () => locate(adjacent, { ...cubeFocus, target_px: [127, 110] }),
+  /重新定位/,
+);
+
+const one = topFrame();
+const mark = { name: "one", px: [112, 130], measure: "cube" };
+assert.throws(() =>
+  resolveLandmarks(one, [
+    mark,
+    { name: "second", px: [145, 115], measure: "cube" },
+  ]),
+);
+const mixed = resolveLandmarks(one, [
+  mark,
+  { name: "second", px: [145, 115], surface_m: 0.07, offset_m: [0, 0, -0.035] },
+]);
+assert.ok(Math.abs(mixed.one[2] - 0.036) < 0.0001);
+assert.equal(mixed.second[2], 0.035);
+console.log("PASS optional measurements and arbitrary landmark names");

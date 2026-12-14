@@ -16,6 +16,7 @@ Open the loopback address printed by the server. The default port is 8787. The s
 | --- | --- |
 | `src/` | Workbench entry point, HTML and styles |
 | `src/planning/` | Planner protocol, perception, closed-loop state and model settings |
+| `src/robots/` | Robot profiles, controllers and analytic inverse kinematics |
 | `src/simulation/` | MuJoCo physics, robot kinematics, motion and resource binding |
 | `src/ui/` | Three.js scene, robot views, URDF inspector and help |
 | `src-tauri/` | Desktop shell, native file dialogs and credential storage |
@@ -24,6 +25,25 @@ Open the loopback address printed by the server. The default port is 8787. The s
 | `scripts/` | Web builds and distribution packaging |
 | `tests/` | Offline tests, UI checks and opt-in live model tests |
 | `tools/field/` | Optional Python evaluation and replay tools |
+
+## Closed-loop execution
+
+| Layer | Responsibility | Output |
+| --- | --- | --- |
+| System 2 · [Mission](src/planning/mission.js) | Interpret observations, maintain the task plan, landmarks and checks, decide when to retry or finish | One validated intent and permitted references |
+| System 1 · [MotionExecutor](src/simulation/executor.js) | Bind a robot group, compile waypoints and IK, manage docking, parking, handoff and return | A bounded trajectory or a rejection before any motion |
+| System 0 · [Plant](src/simulation/plant.js) and [servo](src/simulation/servo.js) | Validate setpoints, step MuJoCo every 2 ms and sample contacts every 10 ms | Measurements, accumulated contact time and latched controller faults |
+
+System 1 accepts one segment at a time. The planner can set `allow_slowdown: true` on `move_tcp`, `retry` or `set_gripper` to extend individual segments that exceed a speed limit. The next observation reports changes in `last_path.timings`. An unreachable pose still requires a new decision. A controller fault stops execution.
+
+The [offline demo](src/simulation/offline-motion.js) owns the fixed pick sequence. [Local scoring](src/simulation/scoring.js) can audit the final scene independently. Keep both out of visual observations. The [policy adapters](src/planning/policies.js) provide protocol previews only. Run `node tests/unit/layers-test.mjs` to exercise the three layers without a browser or an API key.
+
+## Extending the workbench
+
+- Define fixed arms in [the catalog](src/robots/catalog.js). The renderer and controller share the same geometry and camera definition. For a new mechanism, register a driver in [controller.js](src/robots/controller.js) and provide its physics and view implementations. Keep device-specific joint names in the profile or driver. A fixed-base run binds one arm. G2 can change arms after parking and select a new posture after returning home.
+- Add a model adapter alongside [openai.js](src/planning/providers/openai.js) and register it in [index.js](src/planning/providers/index.js). Implement URL resolution, request headers and body, and response extraction. Add a distinct credential account to `planner_entry` in the desktop shell. Keep retry, cancellation and redaction in the shared transport.
+- All cloud instructions use [the v4 task protocol](src/planning/task.js). Keep [sensor filtering](src/planning/visual-observation.js) and [image measurements](src/planning/tasks/locate.js) independent of simulator scoring. New instructions should exercise the same [action schema](src/planning/actions.js). Add scenario fixtures to [the task tests](tests/ui/tasks.mjs).
+- Run `node tests/unit/compatibility-test.mjs` for the offline combination checks and `npm run test:vision:native` for the Messages and generateContent browser fixtures. These tests use simulated responses and require no credentials.
 
 ## Builds and tests
 

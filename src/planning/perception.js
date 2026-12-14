@@ -165,11 +165,12 @@ export function photograph(renderer, scene, cam, assisted) {
   return {
     image: canvas.toDataURL("image/jpeg", 0.89),
     unproject,
-    measureCube: (px) => measureCube(rgb, px, unproject, origin.y, assisted),
+    // Pixel access stays local. Only the encoded frame goes to a provider.
+    pixels: () => rgb,
     calibration: {
       size_px: [W, H],
       focal_px: round(f),
-      principal_px: [319.5, 239.5],
+      principal_px: [(W - 1) / 2, (H - 1) / 2],
       origin_m: world(origin),
       right: world(right),
       down: world(down),
@@ -177,114 +178,4 @@ export function photograph(renderer, scene, cam, assisted) {
     },
     ...(assisted ? { assistance: regions(rgb, depth, unproject) } : {}),
   };
-}
-// Fit the model-selected flat top using camera rays, RGB or optical depth. No object
-// dimensions or transforms are available here. A poor fit needs another look.
-export function measureCube(rgb, px, unproject, cameraZ, assisted) {
-  const review = () => {
-    throw Error("无法可靠测量方块顶面，请重新定位并估计高度");
-  };
-  unproject(px, 0); // validate before indexing the image
-  const seed = Math.floor(px[1]) * W + Math.floor(px[0]);
-  // With depth, grow a connected patch at the same physical height.
-  // Highlights can split a single top into different RGB regions.
-  const depthHeight = assisted ? unproject(px)[2] : undefined;
-  function onTop(j) {
-    if (assisted) {
-      const z = unproject([j % W, Math.floor(j / W)])[2];
-      return Math.abs(z - depthHeight) <= 0.0015;
-    }
-    return [0, 1, 2].every(
-      (c) => Math.abs(rgb[4 * j + c] - rgb[4 * seed + c]) <= 15,
-    );
-  }
-  const queue = [seed],
-    seen = new Uint8Array(W * H);
-  seen[seed] = 1;
-  let x = 0,
-    y = 0,
-    xx = 0,
-    xy = 0,
-    yy = 0;
-  for (let i = 0; i < queue.length; i++) {
-    const n = queue[i],
-      u = n % W,
-      v = Math.floor(n / W);
-    if (!u || !v || u === W - 1 || v === H - 1 || queue.length > 20000)
-      review();
-    const [a, b] = unproject([u, v], 0);
-    x += a;
-    y += b;
-    xx += a * a;
-    xy += a * b;
-    yy += b * b;
-    for (const j of [n - 1, n + 1, n - W, n + W]) {
-      if (seen[j]) continue;
-      seen[j] = 1;
-      if (onTop(j)) queue.push(j);
-    }
-  }
-  const count = queue.length;
-  if (count < 60) review();
-  x /= count;
-  y /= count;
-  xx = xx / count - x * x;
-  xy = xy / count - x * y;
-  yy = yy / count - y * y;
-  // A square has equal principal variances, both side²/12. Projection
-  // onto the table scales its side by cameraZ/(cameraZ-side).
-  if (!(xx + yy > 0) || Math.hypot(xx - yy, 2 * xy) > 0.18 * (xx + yy))
-    review();
-  const side = Math.sqrt(6 * (xx + yy));
-  let h = (side * cameraZ) / (cameraZ + side);
-  if (assisted) {
-    if (Math.abs(depthHeight - h) > 0.12 * h) review();
-    h = depthHeight;
-  }
-  return { planeCenter: [x, y], height: h };
-}
-function cubeReferences(frame, focus) {
-  const {
-    origin_m: [cx, cy, cz],
-  } = frame.calibration;
-  const {
-    planeCenter: [x, y],
-    height: h,
-  } = frame.measureCube(focus.target_px);
-  const { clearance_m: clearance, destination_surface_m: floor } = focus;
-  const [dx, dy, dz] = frame.unproject(focus.destination_px, floor);
-  if (!(
-    Number.isFinite(clearance) &&
-    clearance > dz &&
-    clearance > 0 &&
-    dz >= 0 &&
-    h > 0 &&
-    h < cz
-  ))
-    throw Error("请复核抓取高度、盘底高度和放置余量");
-  const scale = 1 - h / cz;
-  return {
-    target: [cx + (x - cx) * scale, cy + (y - cy) * scale, h / 2].map(round),
-    destination: [dx, dy, round(h / 2 + clearance)],
-  };
-}
-// A scan may need several different viewpoints. Commit a partial measurement
-// only after every supplied pixel has been validated against this frame.
-export function locate(frame, focus, previous = {}) {
-  if (focus.quickCube) return cubeReferences(frame, focus);
-  const estimates = { ...previous };
-  if (focus.target_px === undefined && focus.destination_px === undefined)
-    throw Error("请在当前画面中指定物体或放置区域的像素坐标");
-  for (const [name, height] of [
-    ["target", focus.grasp_z_m],
-    ["destination", focus.release_z_m],
-  ]) {
-    const px = focus[name + "_px"];
-    if (px === undefined) continue;
-    if (!Number.isFinite(height))
-      throw Error(name === "target" ? "请估计抓取高度" : "请估计释放高度");
-    const [x, y] = frame.unproject(px, focus[name + "_surface_m"]);
-    estimates[name] = [x, y, height];
-  }
-  return estimates;
 }

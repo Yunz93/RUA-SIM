@@ -8,64 +8,8 @@ const V = (x, y, z) => new T.Vector3(x, y, z),
   pi = Math.PI,
   up = V(0, 1, 0),
   rad = 180 / pi;
-const data = {
-  g2: { name: "智元 G2", code: "AgiBot" },
-  custom: { name: "导入机械臂", code: "URDF" },
-  6: { L: 1.5, R: 1.32, name: "六轴单臂", code: "EL-6", count: 6 },
-  7: { L: 1.52, R: 1.36, name: "七轴单臂", code: "EL-7", count: 7 },
-  2: { L: 1.36, R: 1.23, name: "双臂机器人", code: "EL-Duo", count: 6 },
-};
-export const robots = data;
-export const bases = (k) =>
-  k === "2"
-    ? [
-        [-1.32, -0.7],
-        [1.36, -0.92],
-      ]
-    : [[-0.99, -0.18]];
-// Two-link analytic IK. A swivel around the base-to-wrist axis models a redundant elbow.
-export function solve(k, b, p) {
-  const { L, R } = data[k],
-    a = V(b[0], 0.47, b[1]),
-    c = V(p.x, p.y + 0.68, p.z),
-    dir = c.clone().sub(a),
-    len = dir.length(),
-    unit = dir.clone().normalize(),
-    side = V(-unit.z, 0, unit.x).normalize();
-  const l = (len * len + L * L - R * R) / (2 * len),
-    h = Math.sqrt(Math.max(0, L * L - l * l)),
-    twist = k === "7" ? 0.23 : 0;
-  const shoulderNormal = side
-    .clone()
-    .cross(unit)
-    .normalize()
-    .applyAxisAngle(unit, twist);
-  const elbow = a
-    .clone()
-    .addScaledVector(unit, l)
-    .addScaledVector(shoulderNormal, h);
-  const normal = unit.clone().cross(shoulderNormal).normalize();
-  const joint = Math.acos(
-    T.MathUtils.clamp((len * len - L * L - R * R) / (2 * L * R), -1, 1),
-  );
-  const angles = [
-    Math.atan2(dir.z, dir.x) * rad,
-    Math.asin(T.MathUtils.clamp((elbow.y - a.y) / L, -1, 1)) * rad,
-    joint * rad,
-    0,
-    Math.acos(T.MathUtils.clamp((elbow.y - c.y) / R, -1, 1)) * rad,
-    -Math.atan2(dir.z, dir.x) * rad,
-  ];
-  if (twist) angles.splice(2, 0, twist * rad);
-  return {
-    a,
-    c,
-    elbow,
-    normal,
-    angles,
-    valid: len < L + R - 0.018 && len > Math.abs(L - R) + 0.15,
-  };
-}
+import { robots as data, bases, isStation } from "../robots/catalog.js";
+import { solve } from "../robots/analytic.js";
 export const colors = {
   orange: 0xf47722,
   blue: 0x477187,
@@ -294,7 +238,7 @@ export function world(el, dispatch) {
         0.01,
       ).rotation.x = -sign * Math.atan((0.24 * r * 0.915) / length);
     }
-    if (k === "7") {
+    if (data[k].twist) {
       cyl(g, r * 1.26, 0.122, dark, 0, length * 0.46);
       cyl(g, r * 1.265, 0.028, accent, 0, length * 0.46);
     }
@@ -378,9 +322,9 @@ export function world(el, dispatch) {
     dirty = true,
     view = 0;
   function buildRobot(type, custom) {
-    const changed = (k === "g2") !== (type === "g2");
+    const changed = isStation(k) !== isStation(type);
     k = type;
-    const whole = k === "g2";
+    const whole = isStation(k);
     frame.visible = whole;
     for (const s of shadows) s.visible = !whole;
     grid.position.y = whole ? -0.86 / 0.3 + 0.004 : -0.224;
@@ -484,15 +428,10 @@ export function world(el, dispatch) {
   function resize() {
     const w = Math.max(1, el.clientWidth),
       h = Math.max(1, el.clientHeight),
-      span =
-        k === "g2"
-          ? // Reserve room for the view controls above the head and readouts below.
-            Math.max(
-              8.4,
-              (8.05 * w) / h,
-              (7.1 * w) / Math.max(h * 0.65, h - 112),
-            )
-          : Math.max(el.clientWidth < 510 ? 5.55 : 5.15, (4.1 * w) / h);
+      span = isStation(k)
+        ? // Reserve room for the view controls above the head and readouts below.
+          Math.max(8.4, (8.05 * w) / h, (7.1 * w) / Math.max(h * 0.65, h - 112))
+        : Math.max(el.clientWidth < 510 ? 5.55 : 5.15, (4.1 * w) / h);
     renderer.setSize(w, h);
     sensorCam.aspect = w / h;
     sensorCam.updateProjectionMatrix();
@@ -506,14 +445,15 @@ export function world(el, dispatch) {
   new ResizeObserver(resize).observe(el);
   const axes = document.getElementById("axes");
   function aim() {
+    const { position, aim } = data[k].camera;
     if (mobile) {
       mobile.head.updateWorldMatrix(true, false);
-      sensorCam.position.copy(mobile.head.localToWorld(V(0.128, 0, 0.05)));
+      sensorCam.position.copy(mobile.head.localToWorld(V(...position)));
       sensorCam.up.set(0, 1, 0);
-      sensorCam.lookAt(mobile.head.localToWorld(V(1.0, 0, -0.62)));
+      sensorCam.lookAt(mobile.head.localToWorld(V(...aim)));
     } else {
-      sensorCam.position.set(0, 3.25, 1.42);
-      sensorCam.lookAt(0, 0, 0);
+      sensorCam.position.set(...position);
+      sensorCam.lookAt(...aim);
     }
   }
   function capture(assisted) {
@@ -586,7 +526,7 @@ export function world(el, dispatch) {
   function fit(v = 0) {
     view = v;
     controls.enabled = v !== 4;
-    if (k === "g2") {
+    if (isStation(k)) {
       controls.target.set(0, -0.26, -1.48);
       camera.position.copy(
         [

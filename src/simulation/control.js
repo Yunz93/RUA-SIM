@@ -1,13 +1,14 @@
-import { pickBinding } from "./resources.js";
 import * as T from "three";
-import { solve, bases, robots } from "../ui/world.js";
-import { trajectory, ends } from "./physics.js";
+import { solve } from "../robots/analytic.js";
+import { robots } from "../robots/catalog.js";
+export { openingCheck, planPick } from "./offline-motion.js";
+export { compilePath } from "./trajectory.js";
+export { PathError } from "./servo.js";
 const V = T.Vector3,
   Q = T.Quaternion,
   scale = 0.3,
   clamp = T.MathUtils.clamp;
 const at = (x, y, z) => ({ x, y, z });
-const finalTime = ends.at(-1);
 const xyz = (p) => [p.x * scale, -p.z * scale, p.y * scale];
 const requireValue = (v, why) => {
   if (!v) throw Error(why);
@@ -233,17 +234,15 @@ export function bindRobot(meta, root, config) {
   return obj;
 }
 export function groups(type, robot) {
-  if (type === "custom") return [robot];
-  return bases(type).map((base, i) => ({
+  const profile = robots[type];
+  if (profile.controller === "serial" && robot) return [robot];
+  if (profile.controller !== "analytic")
+    throw Error("缺少执行组 · " + profile.code);
+  return profile.arms.map(({ base, id, home }) => ({
     base,
-    id:
-      type === "2"
-        ? ["left_arm", "right_arm"][i]
-        : type === "7"
-          ? "manipulator"
-          : "arm",
-    home: type === "2" ? at(i ? 0.65 : -0.65, 0.8, -0.2) : at(0.41, 1.05, 0.39),
-    opening: 0.138,
+    id,
+    home: at(...home),
+    opening: profile.opening,
     names: Array.from({ length: robots[type].count }, (_, n) => "J" + (n + 1)),
     units: Array(robots[type].count).fill("rad"),
     reachable: (p) =>
@@ -252,178 +251,3 @@ export function groups(type, robot) {
   }));
 }
 // Allow 3 mm clearance per finger. Compare in mm to match the UI.
-export function openingCheck(groups, width) {
-  const available = Math.max(0, ...groups.map((g) => g.opening * 1000));
-  const required = width * scale * 1000 + 6;
-  return {
-    fits: required <= available + 1e-9,
-    required: Math.ceil(required - 1e-9),
-    available: Math.floor(available + 1e-9),
-  };
-}
-
-export class PathError extends Error {
-  constructor(message, time) {
-    super(message);
-    this.time = time;
-  }
-}
-
-// System 1 receives capabilities, not a robot type. Replanning keeps the locked group.
-export function planPick(
-  groups,
-  objects,
-  target,
-  dest,
-  locked,
-  from = 0,
-  replan = null,
-  prevQ = null,
-  lift = undefined,
-  reachFraction = undefined,
-) {
-  requireValue(target && dest, "请选择抓取目标和放置托盘");
-  requireValue(
-    !groups.some(({ base: [x, z] }) =>
-      [target, dest].some(
-        (o) =>
-          Math.abs(o.x - x) < 0.39 + o.w / 2 &&
-          Math.abs(o.z - z) < 0.39 + o.d / 2,
-      ),
-    ),
-    "目标或托盘与底座重叠",
-  );
-  requireValue(
-    !objects.some(
-      (o) =>
-        o !== target &&
-        o !== dest &&
-        Math.abs(o.x - dest.x) < (o.w + target.w) / 2 &&
-        Math.abs(o.z - dest.z) < (o.d + target.d) / 2,
-    ),
-    "托盘中心已被占用",
-  );
-  const start = at(target.x, target.h / 2, target.z);
-  const end = at(dest.x, target.h / 2 + 0.144, dest.z);
-  const cost = ({ base: [x, z] }) =>
-    Math.hypot(x - target.x, z - target.z) + Math.hypot(x - dest.x, z - dest.z);
-  const available = groups
-    .filter((g) => !locked || locked === g.id)
-    .sort((a, b) => cost(a) - cost(b));
-  requireValue(available.length, "CAPABILITY_MISSING · 没有可用的执行组");
-  const { required, available: maximum } = openingCheck(available, target.w);
-  const failures = [];
-  for (const group of available) {
-    if (!openingCheck([group], target.w).fits) continue;
-    const motion = (t) =>
-      trajectory(
-        t,
-        group.home,
-        start,
-        end,
-        target.w,
-        replan,
-        group.opening / scale,
-        lift,
-        reachFraction,
-      );
-    try {
-      const command = compilePath(group, from, motion, prevQ, finalTime, {
-        firstFault: true,
-      });
-      return {
-        group,
-        arm: groups.indexOf(group),
-        command,
-        binding: pickBinding(groups, group),
-      };
-    } catch (e) {
-      failures.push(e);
-    }
-  }
-  if (!failures.length)
-    throw Error(
-      `CAPABILITY_MISSING · 夹爪最大开度 ${maximum} mm，需 ${required} mm（含 6 mm 余量）`,
-    );
-  const other = failures.find((e) => !(e instanceof PathError));
-  if (other) throw other;
-  // Report the arm that got furthest, retaining the nearer arm on ties.
-  throw failures.reduce((best, next) => (next.time > best.time ? next : best));
-}
-// System 0 compiles named, bounded joint samples. Never extrapolate past the last knot.
-export function compilePath(
-  group,
-  from,
-  motion,
-  prevQ,
-  until,
-  { firstFault = false } = {},
-) {
-  const n = Math.max(8, Math.ceil((until - from) / 0.02)),
-    dt = (until - from) / n;
-  if (!Number.isFinite(dt) || dt <= 0)
-    throw new PathError("无效的轨迹时长", from);
-  let worst = null;
-  const knots = [];
-  let seed = prevQ || group.initial;
-  for (let i = 0; i <= n; i++) {
-    const time = from + i * dt,
-      { p } = motion(time);
-    const q = group.solvePose ? group.solvePose(p, seed) : group.reachable(p);
-    if (!q)
-      throw new PathError(
-        "UNREACHABLE · " +
-          time.toFixed(2) +
-          " 秒处路径不可达，请调整布局或末端",
-        time,
-      );
-    if (group.active) {
-      if (i)
-        group.active.forEach((j, k) => {
-          const delta = Math.abs(q[k] - seed[k]);
-          if (!(delta <= j.velocity * dt + (firstFault ? 0.0002 : 1e-9))) {
-            // Offline previews report the first failure. A model can use the
-            // worst ratio across a reachable segment to choose its new duration.
-            if (firstFault)
-              throw new PathError(
-                "速度超限 · " + j.name + " @ " + time.toFixed(2) + " s",
-                time,
-              );
-            const ratio = delta / dt / j.velocity;
-            if (!worst || ratio > worst.ratio)
-              worst = {
-                ratio,
-                time,
-                joint: j.name,
-                required_velocity: delta / dt,
-                max_velocity: j.velocity,
-                unit: j.type === "prismatic" ? "m/s" : "rad/s",
-              };
-          }
-        });
-      knots.push(q);
-      seed = q;
-    }
-  }
-  if (worst) {
-    const e = new PathError(
-      "速度超限 · " + worst.joint + " @ " + worst.time.toFixed(2) + " s",
-      worst.time,
-    );
-    e.detail = {
-      ...worst,
-      duration_s: until - from,
-      suggested_duration_s: Math.ceil((until - from) * worst.ratio * 105) / 100,
-    };
-    throw e;
-  }
-  if (!group.active) return motion;
-  return (t) => {
-    const f = clamp((t - from) / dt, 0, n),
-      i = Math.min(n - 1, Math.floor(f));
-    return {
-      ...motion(t),
-      q: knots[i].map((x, k) => x + (knots[i + 1][k] - x) * (f - i)),
-    };
-  };
-}

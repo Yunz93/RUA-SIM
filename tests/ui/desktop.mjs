@@ -36,7 +36,7 @@ try {
   for (const width of [320, 960]) {
     await p.setViewportSize({ width, height: 640 });
     await p.click("header [data-action=help]");
-    assert.equal(await p.textContent("#topicTitle"), "抓放任务");
+    assert.equal(await p.textContent("#topicTitle"), "运行任务");
     const topics = p.locator("#helpPage [data-topic]");
     assert.equal(await topics.count(), 6);
     for (const link of await topics.all()) {
@@ -74,6 +74,13 @@ try {
   assert.equal(await p.isVisible("#logs"), false);
   await act("tab");
   assert.equal(await p.isVisible("#logs"), true);
+  assert.equal(await p.locator("#panel [data-action=task]").count(), 0);
+  assert.equal(await p.locator(".objective .command").innerText(), "输入指令");
+  await act("settings");
+  await p.click("#modal [data-action=task]");
+  assert.equal(await p.inputValue("#source"), "a");
+  assert.equal(await p.inputValue("#destination"), "b");
+  await p.keyboard.press("Escape");
   await act("language");
   assert.ok(
     await p.evaluate(() => document.activeElement.id === "instruction"),
@@ -88,6 +95,10 @@ try {
   await p.press("#instruction", "Enter");
   await p.click("#play");
   assert.equal(await p.textContent("#status"), "闭环已暂停");
+  assert.ok(
+    (await p.textContent(".objective .loop-info")).includes(instruction),
+  );
+  assert.equal(await p.locator(".objective .task").count(), 0);
   await p.click("header [data-action=help]");
   await p.keyboard.press("Escape");
   assert.equal(await p.textContent("#status"), "闭环已暂停");
@@ -134,7 +145,7 @@ try {
         ".hud.bottom",
         "#console .tabrow",
         "#rightTabs",
-        ".task",
+        ".objective .command",
         "footer",
       ]) {
         const el = document.querySelector(selector);
@@ -216,9 +227,8 @@ try {
     const req = route.request();
     requests.push([req.method(), req.url(), req.postDataJSON().model]);
     const content = JSON.stringify({
-      skill: "pick_place",
-      target: "a",
-      destination: "b",
+      action: "finish",
+      answer: "观测到两个方块",
     });
     return route.fulfill({
       headers: { "Access-Control-Allow-Origin": "*" },
@@ -228,7 +238,25 @@ try {
   await p.locator("header [data-action=settings]").click();
   await p.locator("#modal [data-action=connection]").click();
   assert.ok(await p.isHidden("#perception"));
+  for (const [mode, url, post] of [
+    ["anthropic", "https://api.anthropic.com", "/v1/messages"],
+    [
+      "gemini",
+      "https://generativelanguage.googleapis.com",
+      "/v1beta/models/fixture:generateContent",
+    ],
+    ["deepseek", "https://api.deepseek.com", "/chat/completions"],
+  ]) {
+    await p.selectOption("#mode", mode);
+    assert.equal(await p.inputValue("#url"), url);
+    assert.equal(await p.inputValue("#key"), "");
+    await p.fill("#model", "fixture");
+    assert.equal(await p.textContent("#requestUrl"), "POST " + url + post);
+    assert.ok(await p.isHidden("#visionEffort"));
+    await p.fill("#key", "fixture-only");
+  }
   await p.selectOption("#mode", "chat");
+  assert.equal(await p.inputValue("#key"), "");
   await p.selectOption("#perception", "truth");
   await p.fill("#url", base);
   await p.fill("#model", "deepseek-flash");
@@ -262,16 +290,20 @@ try {
   await p.fill("#key", fixture);
   await p.check("#rememberKey");
   await p.click("#saveConnection");
-  await p.click("#ask");
-  await p.waitForSelector("#preview.success");
+  assert.ok(await p.isHidden("#ask"));
+  await p.fill("#instruction", "只观察并报告桌面物体数量");
+  await p.click("#startLoop");
+  await p.waitForSelector(".objective :text('观测到两个方块')");
   assert.deepEqual(requests, [["POST", endpoint, "deepseek-flash"]]);
-  await p.click("#accept");
   const exchange = p.locator("#logs details.exchange");
   assert.equal(await exchange.count(), 2);
-  assert.match(await exchange.first().textContent(), /云端 · 预览/);
+  assert.match(await exchange.first().textContent(), /云端 · 第 1 轮/);
   assert.ok(!(await p.locator("#logs").textContent()).includes(fixture));
   await exchange.last().locator("summary").click();
-  assert.match(await exchange.last().locator("pre").innerText(), /pick_place/);
+  assert.match(
+    await exchange.last().locator("pre").innerText(),
+    /观测到两个方块/,
+  );
   const reopen = async () => {
     await p.reload();
     await ready();
@@ -295,14 +327,14 @@ try {
   assert.ok(await p.isHidden("#target"));
   await p.selectOption("#perception", "truth");
   await p.fill("#url", "https://example.invalid/plan");
-  await p.fill("#target", "response.item");
+  assert.ok(await p.isHidden("#target"));
   await p.fill("#key", "session-only");
   await p.click("#saveConnection");
   await p.waitForSelector("#instruction");
   await reopen();
   assert.equal(await p.inputValue("#mode"), "http");
   assert.equal(await p.inputValue("#perception"), "truth");
-  assert.equal(await p.inputValue("#target"), "response.item");
+  assert.match(await p.innerText("#http"), /JSON/);
   assert.equal(await p.inputValue("#key"), "");
   await p.selectOption("#mode", "chat");
   assert.equal(await p.inputValue("#key"), fixture);

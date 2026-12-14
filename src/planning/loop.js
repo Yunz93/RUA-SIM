@@ -1,12 +1,19 @@
-import { PlanningInterruption } from "./planner.js";
+import { PlanningInterruption } from "./transport.js";
 // Decisions happen at simulation boundaries. A suspended request never owns
 // the next transition, even if its transport ignores AbortSignal.
 export const maxRounds = 24;
 export const labels = {
   goal: "解析指令",
-  look: "转头观察",
-  focus: "视觉定位",
-  move: "执行自定义路径",
+  move_head: "转头观察",
+  move_tcp: "移动末端",
+  set_gripper: "调整夹爪",
+  wait: "保持姿态",
+  move_base: "移动底盘",
+  set_posture: "调整姿态",
+  park_arm: "收回手臂",
+  pair: "定位交换物体",
+  transfer: "交换搬运",
+  observe: "重新观察",
   finish: "确认完成",
   ask_user: "等待调整",
   approach: "接近目标",
@@ -21,32 +28,18 @@ export const labels = {
   stop: "终止",
 };
 
-export function actionsFor(stage, feedback) {
-  switch (stage) {
-    case "dock":
-      return ["approach", "stop"];
-    case "moved":
-      return ["replan", "stop"];
-    case "aligned":
-      return ["grip", "grip_firm", "stop"];
-    case "closed":
-      return feedback.contacts === 2
-        ? ["carry", "carry_low", "carry_firm", "stop"]
-        : ["carry_firm", "stop"];
-    case "transfer":
-      return ["release", "stop"];
-    case "failed":
-      return ["retry", "stop"];
-    default:
-      throw Error("未知闭环阶段");
-  }
-}
+export { actionsFor } from "./tasks/offline.js";
 
-export function liveObservation(objects) {
+export function liveObservation(objects, neutral = false) {
   return objects.map((o) => ({
     id: o.id,
     name: o.name,
-    role: o.kind === "tray" ? "destination" : "target",
+    ...(neutral
+      ? {
+          kind: o.kind,
+          mass_kg: o.kind === "tray" ? undefined : (o.mass ?? 0.12),
+        }
+      : { role: o.kind === "tray" ? "destination" : "target" }),
     xyz_m: [o.x * 0.3, -o.z * 0.3, (o.y + o.h / 2) * 0.3].map(
       (n) => +n.toFixed(5),
     ),

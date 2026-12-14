@@ -27,6 +27,8 @@ The interface is in Simplified Chinese. The control names below match the labels
 2. To try the blue cube shown in the video, select **输入指令** (Enter instruction). Replace the text with `Move #c into tray #b` and press **Enter**. In the initial G2 scene, `#c` is the blue cube and `#b` is the gray tray. You can also click the object and tray chips to compose the instruction.
 3. Follow **执行进度** (Progress) on the right. A successful run leaves the cube in the tray and returns the robot to its starting pose.
 
+In offline mode, to swap the two cubes, leave the tray empty and enter `Swap the two objects` in the default G2 scene. The arms use the tray to pass the cubes between them. The workbench checks both final positions after the robot returns home.
+
 ![G2 workbench with the scene tree, task controls and run log](docs/media/workbench.png)
 
 | To | Use |
@@ -51,7 +53,11 @@ The interface is in Simplified Chinese. The control names below match the labels
 
 ## Connect a model (optional)
 
-Open **配置服务** (Configure service). For an OpenAI-compatible service, enter its base URL, model ID and API key if required. Check the displayed request address, choose a perception mode, then select **应用并编辑指令**. Start a run with **开始闭环**. The model receives feedback after each step and can revise the next motion.
+Open **配置服务** (Configure service). Choose **DeepSeek**, **Anthropic Messages** or **Gemini generateContent** to prefill the service address. Enter the model ID and API key. For **OpenAI 兼容**, enter a base URL or the full Chat Completions endpoint. Existing DeepSeek connections work under this option. For **HTTP JSON**, use a POST endpoint that returns one action following the instructions in each v4 request. Each option saves its settings separately. Check the displayed request address, choose a perception mode, then select **应用并编辑指令**. Start a run with **开始闭环**. The model receives feedback after each step and can revise the next motion.
+
+Try `Describe the table without moving anything` or `Move the block 10 cm toward the center and hold it in the air for 3 seconds on the way`. The model chooses actions from the capabilities of the current robot. G2 can dock, withdraw, adjust its posture and switch arms after parking the active arm.
+
+When the model finishes, the robot releases its grip and returns home. **模型确认完成** shows the model’s assessment. **位置验收通过** means the simulator also checked the final positions against tolerances supplied by the model.
 
 | Mode | What the model receives |
 | --- | --- |

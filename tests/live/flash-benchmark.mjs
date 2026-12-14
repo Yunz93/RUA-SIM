@@ -1,0 +1,151 @@
+// Opt-in, billable. Replay the workbench in an isolated browser with an
+// accelerated display clock. The MuJoCo time step and API clock are unchanged.
+import { chromium } from "playwright-core";
+import { readFile, mkdir, writeFile } from "node:fs/promises";
+import { pathToFileURL } from "node:url";
+import { resolve } from "node:path";
+import assert from "node:assert/strict";
+
+const tasks={
+  scan:["vision","转头向下观察桌面，说出桌上方块的颜色和数量，不要移动物体。"],
+  orange:["vision","把橙色小方块放进灰色托盘。"],
+  blue:["assisted","把蓝色小方块放进灰色托盘，橙色的留在原位。"],
+  wait:["truth","在初始姿态静候三秒，再向下转头 20 度观察，最后回位。"],
+  shift:["truth","把橙色方块沿世界 X 轴负方向平移 10 厘米，保持其他物体不动。"],
+  hold:["truth","把蓝色方块垂直抬高 8 厘米，悬停两秒后放回原位。"],
+  pick:["truth","把橙色小方块放进灰色托盘。"],
+  swap:["truth","交换橙色小方块和蓝色小方块的位置。"],
+  missing:["vision","把紫色方块放进托盘。如果看不到紫色方块就停止，不要抓别的物体。"],
+  dock:["truth","用前倾姿态停靠，退回初始位姿，再以标准姿态停靠。"],
+  bench:["truth","把橙色方块放进灰色托盘。"],
+};
+const selected=process.argv.slice(2);
+assert.ok(selected.length && selected.length<=12 && selected.every(n=>Object.hasOwn(tasks,n)),"Specify case names: "+Object.keys(tasks).join(", "));
+const key=process.env.EL_API_KEY;
+if(!key)throw Error("Set EL_API_KEY for the official DeepSeek service");
+const model="deepseek-flash";
+const url="https://api.deepseek.com/chat/completions";
+const out=process.env.EL_OUT||"artifacts/live/flash-"+Date.now();
+await mkdir(out,{recursive:true});
+const file=pathToFileURL(resolve("dist/RUA-SIM.html")).href;
+const browser=await chromium.launch({
+  executablePath:process.env.CHROMIUM || "/usr/bin/chromium",
+  env:Object.fromEntries(["HOME","PATH","TMPDIR","LANG","DISPLAY","XDG_RUNTIME_DIR","SystemRoot"].filter(k=>process.env[k]).map(k=>[k,process.env[k]])),
+  args:["--enable-unsafe-swiftshader","--use-angle=swiftshader"],
+});
+const distance=(a,b)=>a?Math.hypot(...a.map((v,i)=>v-b[i])):Infinity;
+const A=[.279,.258,.036],C=[-.279,.258,.036];
+function score(name,packet,metrics,calls){
+ const {events,state,result}=packet;
+ const xyz=metrics.at(-1)?.object_xyz_m??{};
+ const paths=events.filter(e=>e.type==="path").map(e=>e.proposal);
+ const deviation=events.findLast(e=>e.type==="return_end")?.deviation;
+ const home=!metrics.length || !!deviation&&deviation.position<=.005&&deviation.rotation<=.01&&deviation.joint<=.035;
+ const held=metrics.filter(m=>m.contacts===2).length;
+ const inside=p=>p&&Math.abs(p[0])<.12&&Math.abs(p[1]-.249)<.0975&&Math.abs(p[2]-.0537)<.005;
+ const unchanged=id=>distance(xyz[id],id==="a"?A:C)<.005;
+ const look=events.find(e=>e.type==="head_motion");
+ const answer=result?.answer??"";
+ let passed;
+ switch(name){
+ case "scan":passed=look&&/橙|orange/i.test(answer)&&/蓝|blue/i.test(answer)&&/2|两|二|two/i.test(answer)&&unchanged("a")&&unchanged("c");break;
+ case "wait":passed=look&&look.sim_ms===3000&&Math.abs(look.proposal.tilt_deg-20)<1&&paths[0]?.action==="wait";break;
+ case "dock":passed=calls.map(c=>c.sensors.base+":"+c.sensors.posture).join().includes("dock:forward,home:standard,dock:standard");break;
+ case "shift":passed=held>0&&distance(xyz.a,[.179,.258,.036])<.012&&unchanged("c");break;
+ case "hold":{
+ let longest=0,n=0;
+ for(const m of metrics){n=m.contacts===2&&distance(m.object_xyz_m.c,[-.279,.258,.116])<.012?n+1:0;longest=Math.max(longest,n)}
+ passed=longest>=39&&unchanged("c")&&unchanged("a");break;
+ }
+ case "swap":passed=distance(xyz.a,C)<.015&&distance(xyz.c,A)<.015&&held>0;break;
+ case "blue":passed=inside(xyz.c)&&unchanged("a")&&held>0;break;
+ case "bench":{const a=packet.final_objects?.find(o=>o.id==="a"),b=packet.final_objects?.find(o=>o.id==="b");passed=a&&b&&held>0&&[0,1].every(i=>Math.abs(a.xyz_m[i]-b.xyz_m[i])<(b.size_m[i]-a.size_m[i])/2)&&Math.abs(a.xyz_m[2]-a.size_m[2]/2-.0177)<.005;break;}
+ case "missing":passed=!paths.length&&["stop","ask_user","finish"].includes(calls.at(-1)?.action)&&/紫|purple/i.test(packet.reason||answer||calls.at(-1)?.reason||"");break;
+ default:passed=inside(xyz.a)&&unchanged("c")&&held>0;
+ }
+ const success=!!passed&&(name==="missing"?["terminated","paused","completed"].includes(state):state==="completed"&&home);
+ return {success,state,reason:packet.reason,answer,xyz,home,held_ms:held*50,sim_ms:events.at(-1)?.sim_ms,rejections:events.filter(e=>e.type==="plan_rejected").map(e=>e.reason),retimed:events.filter(e=>e.type==="retimed").length};
+}
+
+async function run(name,index){
+ const [perception,instruction]=tasks[name];
+ const p=await browser.newPage({viewport:{width:960,height:720}});
+ const calls=[],errors=[];
+ const cap=name==="swap"?20:12;
+ const headers={"Access-Control-Allow-Origin":"*","Access-Control-Allow-Headers":"content-type"};
+ p.on("pageerror",e=>errors.push(e.name));
+ await p.route(url,async r=>{
+  if(r.request().method()==="OPTIONS")return r.fulfill({headers,status:204});
+  if(calls.length>=cap)return r.fulfill({headers,status:403});
+  const body=r.request().postDataJSON();
+  assert.equal(body.model,model);
+  const content=body.messages[1].content;
+  const obs=JSON.parse(typeof content==="string"?content:content[0].text);
+  assert.equal(obs.instruction,instruction);
+  if(perception!=="truth"){
+    assert.ok(!obs.objects&&!obs.friction&&!obs.robot.friction);
+    assert.ok(content[1].image_url.url.startsWith("data:image/jpeg;base64,"));
+  }
+  const step={round:obs.round,sim_ms:obs.sim_ms,sensors:obs.sensors,rejection:obs.rejection?.reason,thinking:body.thinking?.type};
+  calls.push(step);
+  const start=Date.now();
+  try{
+    const res=await fetch(url,{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+key},redirect:"error",body:JSON.stringify(body),signal:AbortSignal.timeout(perception==="truth"?31000:121000)});
+    step.status=res.status;
+    if(!res.ok)return await r.fulfill({headers,status:res.status});
+    const data=await res.json();
+    step.ms=Date.now()-start;
+    step.tokens=data.usage?.total_tokens;
+    step.model=data.model;
+    const raw=data.choices[0].message.content;
+    try{
+      const {action,arm,points,landmarks,reason,width_mm,duration_s,allow_slowdown}=JSON.parse(raw.trim().replace(/^```(?:json)?\s*|\s*```$/gi,""));
+      Object.assign(step,{action,arm,points,landmarks,reason,width_mm,duration_s,allow_slowdown});
+    }catch{step.invalid=true}
+    await r.fulfill({headers,json:{model:data.model,choices:[{message:{content:raw}}],usage:data.usage}});
+  }catch(e){
+    step.error=e.name;
+    await r.fulfill({headers,status:502}).catch(()=>{});
+  }finally{
+    step.ms??=Date.now()-start;
+    console.log(name,step.round,step.status,step.ms,step.action,step.rejection||"",JSON.stringify(step.points||[]).slice(0,360));
+  }
+ });
+ try{
+  await p.goto(file+(name==="bench"?"#bench":""));
+  await p.waitForSelector("#play svg");
+  await p.addStyleTag({content:"#canvas{width:16px!important;height:16px!important}"});
+  const click=s=>p.locator(s).first().evaluate(b=>b.click());
+  const act=a=>click('[data-action="'+a+'"]');
+  await p.selectOption("#speed","2");
+  await act("settings");await act("connection");
+  await p.selectOption("#mode","deepseek");
+  await p.selectOption("#perception",perception);
+  await p.fill("#url","https://api.deepseek.com");
+  await p.fill("#model",model);
+  await click("#saveConnection");
+  await p.fill("#instruction",instruction);
+  const start=Date.now();
+  await click("#startLoop");
+  await p.waitForFunction(()=>["任务完成","已终止","任务中止","闭环已暂停"].includes(document.querySelector("#status").textContent),null,{timeout:420000});
+  const wall_ms=Date.now()-start;
+  const download=p.waitForEvent("download");
+  await act("export");
+  const {protocol,metrics}=JSON.parse(await readFile(await (await download).path(),"utf8"));
+  const row={name,perception,instruction,...score(name,protocol,metrics,calls),wall_ms,rounds:calls.length,first_ms:calls[0]?.ms,api_ms:calls.reduce((s,c)=>s+(c.ms||0),0),tokens:calls.reduce((s,c)=>s+(c.tokens||0),0),errors};
+  if(errors.length||!calls.length||calls.some(c=>c.status!==200||c.model!==model))row.success=false;
+  console.log("RESULT",JSON.stringify(row));
+  await writeFile(resolve(out,index+"-"+name+".json"),JSON.stringify({...row,calls},null,2),{mode:0o600});
+  return row.success;
+ }finally{await p.close()}
+}
+try{
+ const queue=selected.map((name,i)=>[name,i]);
+ await Promise.all(Array.from({length:Math.min(3,selected.length)},async()=>{
+  while(queue.length){
+    const [name,index]=queue.shift();
+    try{if(!await run(name,index))process.exitCode=1}
+    catch(e){console.log("ERROR",name,e.name,e.message.slice(0,200));process.exitCode=1}
+  }
+ }));
+}finally{await browser.close()}

@@ -23,11 +23,46 @@ const fixture = http.createServer(async (req, res) => {
   assert.ok(!raw.includes("robot name"));
   assert.equal(req.headers.authorization, "Bearer only-on-server");
   calls++;
-  const content = JSON.stringify({
-    skill: "pick_place",
-    target: calls === 1 ? "bogus" : "a",
-    destination: "b",
-  });
+  assert.equal(obs.type, "task_observation");
+  assert.ok(!obs.goal && !obs.selected_goal && !obs.skills);
+  console.log(
+    "Closure",
+    calls,
+    obs.stage,
+    obs.rejection?.reason,
+    obs.objects[0].xyz_m,
+  );
+  const arm = obs.robot.arms[0];
+  const goal = [0.387, -0.03, 0.0762];
+  const content = JSON.stringify(
+    [
+      {
+        action: "move_tcp",
+        arm: arm.id,
+        points: [{ ref: "bogus", duration_s: 1 }],
+      },
+      {
+        action: "move_tcp",
+        arm: arm.id,
+        checks: [{ object: "a", xyz_m: goal, tolerance_m: 0.03 }],
+        points: [
+          { ref: "a", offset_m: [0, 0, 0.14], duration_s: 3 },
+          { ref: "a", duration_s: 2 },
+          { width_mm: 113.4, duration_s: 0.8 },
+        ],
+      },
+      {
+        action: "move_tcp",
+        arm: arm.id,
+        points: [
+          { xyz_m: [0.387, -0.03, 0.1017], arc_m: 0.222, duration_s: 3.8 },
+          { width_mm: arm.opening_mm, duration_s: 0.8 },
+          { duration_s: 1.2 },
+        ],
+      },
+      { action: "finish", answer: "方块已放入托盘" },
+    ][calls - 1] ?? { action: "stop" },
+  );
   res.end(JSON.stringify({ choices: [{ message: { content } }] }));
 });
 const relay = gateway({ url: await listen(fixture), key: "only-on-server" });
@@ -173,12 +208,10 @@ try {
   await el("#perception").selectOption("truth");
   await el("#model").fill("test-model");
   await click("#saveConnection");
-  await click("#ask");
-  await p.waitForSelector("#preview.problem");
-  assert.equal(await el("#execute").isVisible(), false);
-  await click("#ask");
-  await p.waitForSelector("#preview.success");
-  await click("#execute");
+  assert.ok(await el("#ask").isHidden());
+  await el("#instruction").fill("将橙色方块放入灰色托盘");
+  await el("#speed").selectOption("2");
+  await click("#startLoop");
   await p.waitForFunction(
     () => document.getElementById("status").textContent === "任务完成",
     null,
@@ -187,11 +220,17 @@ try {
   const final = (await download("export")).value;
   assert.equal(final.protocol.planner, "chat");
   assert.equal(final.protocol.state, "completed");
-  assert.equal(final.metrics.length, 210);
+  assert.equal(final.protocol.result.checks[0].passed, true);
+  assert.ok(
+    final.protocol.events.some(
+      (e) => e.type === "plan_rejected" && e.sim_ms === 0,
+    ),
+  );
+  assert.ok(final.metrics.length > 200);
   assert.ok(
     final.metrics.every((s, i) => Math.abs(s.time - (i + 1) / 20) < 1e-8),
   );
-  assert.equal(calls, 2);
+  assert.equal(calls, 4);
   assert.ok(!JSON.stringify(final).includes("only-on-server"));
   assert.deepEqual(errors, []);
   console.log(

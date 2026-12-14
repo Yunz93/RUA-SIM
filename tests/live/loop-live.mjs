@@ -77,41 +77,61 @@ try {
         () =>
           (document.querySelector("#status").textContent === "闭环执行中" &&
             !document.querySelector("[data-action=disturb]").disabled) ||
-          document.querySelector("#terminate").hidden,
+          document.querySelector("#terminate").hidden ||
+          document.querySelector("#status").textContent === "闭环已暂停",
         null,
         { timeout: 90000 },
       );
       if (await p.locator("#terminate").isVisible()) await act("disturb");
     }
-    await p.waitForSelector("#terminate", { state: "hidden", timeout: 380000 });
+    await p.waitForFunction(
+      () =>
+        document.querySelector("#terminate").hidden ||
+        document.querySelector("#status").textContent === "闭环已暂停",
+      null,
+      { timeout: 380000 },
+    );
     await click('[data-action="tab"][data-v="2"]');
     const packet = JSON.parse(await p.locator("#logs pre").innerText());
     const actions = packet.events
       .filter((e) => e.type === "decision")
       .map((e) => e.action);
+    const final = packet.final_objects?.find((o) => o.id === target);
+    const tray = packet.final_objects?.find((o) => o.id === "b");
+    const placed = !!(
+      final &&
+      tray &&
+      [0, 1].every(
+        (i) =>
+          Math.abs(final.xyz_m[i] - tray.xyz_m[i]) <
+          (tray.size_m[i] - final.size_m[i]) / 2,
+      ) &&
+      Math.abs(final.xyz_m[2] - final.size_m[2] / 2 - 0.0177) < 0.005
+    );
     const row = {
       name,
       calls: count - before,
       state: packet.state,
-      target: packet.goal?.target,
+      target,
+      placed,
       actions,
       reason: packet.reason,
-      peak: packet.result?.peak_m,
-      stable: packet.result?.stable_ms,
+      checks: packet.result?.checks,
     };
     console.log(JSON.stringify(row));
     if (!row.calls || /HTTP|无法连接|超过 30 秒/.test(row.reason || ""))
       throw Error("Live API unavailable");
     const ok =
       name === "missing"
-        ? packet.state === "failed" && !packet.goal && !actions.length
-        : packet.goal?.target === target &&
-          packet.goal?.destination === "b" &&
+        ? ["terminated", "paused"].includes(packet.state) &&
+          !actions.includes("move_tcp")
+        : packet.goal?.instruction === instruction &&
           (name === "slip"
             ? packet.state !== "completed" && actions.length >= 3
             : packet.state === "completed" &&
               actions.includes("finish") &&
-              actions.includes("move") &&
+              placed &&
+              actions.includes("move_tcp") &&
               (name !== "moved" ||
                 packet.events.some((e) => e.stage === "moved")));
     result.push([name, ok]);

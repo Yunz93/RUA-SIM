@@ -1,7 +1,12 @@
-import { plannerEndpoint, validateConfig } from "./planner.js";
+import {
+  plannerEndpoint,
+  validateConfig,
+  providers,
+  remoteModes,
+} from "./providers/index.js";
 
 const storageKey = "rua.planner.v1";
-const remoteModes = ["chat", "http"];
+
 const native = window.__TAURI__?.core;
 export const desktopKeys = !!native;
 export const defaults = {
@@ -11,9 +16,6 @@ export const defaults = {
   url: "",
   model: "",
   key: "",
-  skill: "goal.skill",
-  target: "goal.target",
-  destination: "goal.destination",
 };
 
 // Web keys are opt-in. Same-origin scripts can use this non-exportable key.
@@ -90,7 +92,7 @@ async function credential(config, value) {
 
 // Only explicit public fields may enter localStorage.
 function metadata(c, remember) {
-  const { mode, url, model, skill, target, destination } = c;
+  const { mode, url, model } = c;
   const perception = ["truth", "assisted"].includes(c.perception)
     ? c.perception
     : "vision";
@@ -101,9 +103,6 @@ function metadata(c, remember) {
     mode,
     url,
     model,
-    skill,
-    target,
-    destination,
     remember,
     perception,
     visionEffort,
@@ -111,7 +110,12 @@ function metadata(c, remember) {
 }
 let profiles = {};
 export function profile(mode) {
-  return { ...defaults, mode, ...profiles[mode] };
+  return {
+    ...defaults,
+    mode,
+    url: providers[mode]?.defaultURL ?? "",
+    ...profiles[mode],
+  };
 }
 function persist(mode, next) {
   const saved = {};

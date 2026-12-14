@@ -32,7 +32,15 @@ for (const dir of [1, -1]) {
     return compileMotion(
       groups,
       { arm: g.id, points, dock_s: 1.4 },
-      { time, previous, target, tray, docked: !!sim },
+      {
+        time,
+        previous,
+        references: {
+          target: [dir * 0.279, 0.258, 0.036],
+          destination: [0, 0.249, 0.0792],
+        },
+        docked: !!sim,
+      },
     );
   }
   function advance(points) {
@@ -100,8 +108,6 @@ const [left] = g2Groups();
 const state = {
   time: 65.4,
   docked: true,
-  target: { x: 0.93, z: -0.86, h: 0.24 },
-  tray: { x: 0, z: -0.83 },
   previous: { p: left.home, width: left.opening / 0.3, q: left.initial },
 };
 const build = (points) =>

@@ -582,39 +582,6 @@ h4 {
 .pad .between button {
   padding: 3px;
 }
-.task {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  width: 100%;
-  gap: 5px;
-  padding: 12px 8px;
-  margin-top: 9px;
-  border: 1px solid var(--edge);
-  border-radius: 8px;
-  background: #fafbf9;
-  font-size: 12px;
-  font-weight: 550;
-}
-.task > svg {
-  color: var(--sub);
-}
-.endpoint {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  align-items: center;
-  gap: 4px;
-  white-space: nowrap;
-}
-.endpoint svg {
-  width: 38px;
-  height: 34px;
-}
-button.task:hover {
-  border-color: #cd9c78;
-  background: #fffbf7;
-}
 .command,
 #startLoop {
   background: #b64d12;
@@ -760,6 +727,7 @@ button.task:hover {
   margin-top: 10px;
 }
 .system > span:first-child {
+  font: 600 11px ui-monospace, monospace;
   display: grid;
   place-items: center;
 }
@@ -1095,12 +1063,6 @@ select {
   }
   .system {
     margin-top: 7px;
-  }
-  .task {
-    padding-block: 6px;
-  }
-  .endpoint svg {
-    height: 26px;
   }
   .outline {
     margin-top: 9px;
@@ -1486,16 +1448,32 @@ textarea {
   border-radius: 9px;
   background: #f8f8f4;
 }
-.sourceCard .row {
-  margin-top: 8px;
-  justify-content: space-between;
-  gap: 4px;
+.wholePanel .sourceCard {
+  padding: 12px;
 }
-.sourceCard .row button {
+.model-actions {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(84px, 100%), 1fr));
+  gap: 8px;
+  margin-top: 10px;
+}
+.model-actions button {
+  min-height: 34px;
+  padding: 6px 2px;
+  gap: 4px;
+  border: 1px solid #d9dad2;
+  background: white;
+  color: #52574f;
   font-size: 12px;
+  font-weight: 500;
+}
+.model-actions button svg {
+  color: inherit;
+}
+.model-actions button:enabled:hover {
+  background: #fffbf7;
+  border-color: #cd9c78;
   color: var(--accent);
-  gap: 5px;
-  padding: 4px 0;
 }
 .sourceCard code {
   display: block;

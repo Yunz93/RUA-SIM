@@ -4,8 +4,10 @@
   "description": "Robot pick-and-place simulation with MuJoCo, Three.js and Tauri",
   "scripts": {
     "build": "node scripts/build.mjs",
-    "test": "node tests/unit/physics-test.mjs && node tests/unit/protocol-test.mjs && node tests/unit/policy-test.mjs && node tests/unit/g2-test.mjs && node tests/ui/workbench.mjs && node tests/ui/e2e.mjs && node tests/ui/g2.mjs && npm run test:loop",
-    "test:loop": "node tests/unit/loop-test.mjs && node tests/unit/motion-test.mjs && node tests/ui/loop.mjs",
+    "test": "node tests/unit/physics-test.mjs && node tests/unit/protocol-test.mjs && node tests/unit/compatibility-test.mjs && node tests/unit/policy-test.mjs && node tests/unit/g2-test.mjs && node tests/ui/workbench.mjs && node tests/ui/e2e.mjs && node tests/ui/g2.mjs && npm run test:loop && npm run test:exchange",
+    "test:exchange": "node tests/unit/exchange-test.mjs && node tests/ui/exchange.mjs vision",
+    "test:loop": "node tests/unit/layers-test.mjs && node tests/unit/loop-test.mjs && node tests/unit/motion-test.mjs && node tests/ui/loop.mjs && node tests/ui/tasks.mjs",
+    "test:vision:native": "node tests/ui/vision.mjs --native",
     "test:vision": "node tests/ui/vision.mjs",
     "test:loop:live": "node tests/live/loop-live.mjs",
     "test:physics": "node tests/unit/physics-test.mjs",

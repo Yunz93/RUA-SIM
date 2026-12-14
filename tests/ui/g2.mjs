@@ -35,14 +35,39 @@ try {
   await act("disturb");
   await act("panel", 2);
   await shot("G2-panel");
-  await act("collision");
+  const card = p.locator("#panel .sourceCard");
+  const toggle = card.locator("[data-action=collision]");
+  const details = card.locator("[data-action=sourceInfo]");
+  for (const width of [320, 960, 1100, 1440]) {
+    await p.setViewportSize({ width, height: 920 });
+    const layout = await card.evaluate((el) => {
+      const edges = el.querySelector(".between").getBoundingClientRect();
+      const buttons = [...el.querySelectorAll("button")];
+      const [a, b] = buttons.map((button) => button.getBoundingClientRect());
+      return (
+        a.left === edges.left &&
+        b.right === edges.right &&
+        a.top === b.top &&
+        a.height === b.height &&
+        a.height >= 32 &&
+        Math.abs(a.width - b.width) < 1 &&
+        b.left > a.right &&
+        buttons.every((button) => button.scrollWidth <= button.clientWidth)
+      );
+    });
+    assert.ok(layout, "G2 model actions at " + width);
+  }
+  await card.screenshot({ path: testOutput("G2-model.png") });
+  await toggle.click();
+  assert.equal(await toggle.innerText(), "显示外观");
   await shot("G2-collision");
   assert.equal(
     await p.locator("#collisionView").getAttribute("aria-pressed"),
     "true",
   );
   await act("collision");
-  await act("sourceInfo");
+  assert.equal(await toggle.innerText(), "显示碰撞体");
+  await details.click();
   assert.match(await p.locator("#modal").innerText(), /74 个碰撞体/);
   const urdfDownload = p.waitForEvent("download");
   await act("saveURDF");
@@ -120,7 +145,7 @@ try {
   assert.match(await p.locator("#logs").innerText(), /CAPABILITY_MISSING/);
   assert.match(await p.locator("#message").innerText(), /94 mm.*102 mm/);
   await p.locator("#panel [data-action=smaller]").click();
-  assert.match(await p.locator("#panel").innerText(), /小圆柱/);
+  assert.match(await p.locator("#tree").innerText(), /小圆柱/);
   const saved = p.waitForEvent("download");
   await act("save");
   const file = await (await saved).path();

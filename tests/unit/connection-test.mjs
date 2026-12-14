@@ -70,7 +70,22 @@ await fourth.saveConnection(c, false);
 assert.equal(credentials.size, 0);
 assert.equal((await (await load(5)).restoreConnections()).key, "");
 await fourth.saveConnection(c, true);
-await fourth.clearConnections();
+for (const mode of ["anthropic", "gemini", "deepseek"]) {
+  const next = {
+    ...fourth.profile(mode),
+    model: "fixture",
+    key: "fixture-" + mode,
+  };
+  await fourth.saveConnection(next, true);
+  assert.ok(!data.includes(next.key));
+}
+const fifth = await load("multi");
+await fifth.restoreConnections();
+for (const mode of ["anthropic", "gemini", "deepseek"])
+  assert.equal(fifth.profile(mode).key, "fixture-" + mode);
+assert.equal(fifth.profile("chat").key, c.key);
+assert.equal(credentials.size, 4);
+await fifth.clearConnections();
 assert.equal(data, null);
 assert.equal(credentials.size, 0);
 console.log(

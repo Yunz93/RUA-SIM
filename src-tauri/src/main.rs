@@ -42,6 +42,9 @@ async fn save_export(
 fn planner_entry(mode: &str) -> Result<keyring::Entry, &'static str> {
     let account = match mode {
         "chat" => "planner-chat",
+        "deepseek" => "planner-deepseek",
+        "anthropic" => "planner-anthropic",
+        "gemini" => "planner-gemini",
         "http" => "planner-http",
         _ => return Err("未知规划方式"),
     };

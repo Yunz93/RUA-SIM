@@ -1,7 +1,10 @@
+import { robots } from "../robots/catalog.js";
 // Kinematic tree derived from AgiBot's G2 crs / Omnipicker Xacro (see assets/g2/NOTICE.md).
 import model from "../../assets/g2/model.json" with { type: "json" };
 import * as T from "three";
-import { fk, inverse, chainTo, planPick, PathError } from "./control.js";
+import { fk, inverse, chainTo } from "./control.js";
+import { planPick } from "./offline-motion.js";
+import { PathError } from "./servo.js";
 const V = T.Vector3,
   Q = T.Quaternion;
 const around = (axis, angle) => new Q().setFromAxisAngle(new V(...axis), angle);
@@ -137,7 +140,13 @@ export function g2Groups() {
       -1.22 * h,
     ]);
     if (!g.initial) throw Error("G2 待机姿态不可达");
-    return { ...g, whole: true, driver: wholeDynamics };
+    return {
+      ...g,
+      whole: true,
+      driver: wholeDynamics,
+      resources: robots.g2.resources,
+      requires: robots.g2.requires,
+    };
   });
 }
 export function forwardGroups(groups) {
@@ -211,10 +220,16 @@ export function bodyProgram(group, other) {
   const armIndices = group.names.map((name) => jointNames.indexOf(name));
   function command(t, q, width) {
     const rig = group.rig;
+    const gaze = rig?.gazeAt?.(t) ?? rig?.gaze;
     const withdrawing = rig?.withdraw !== undefined && t >= rig.withdraw;
     const u = withdrawing
         ? 1 - clip((t - rig.withdraw) / rig.reverseSeconds)
-        : clip(t / (group.dockSeconds ?? 1)),
+        : rig?.atHome
+          ? 0
+          : clip(
+              (t - (rig?.dockStart ?? 0)) /
+                (rig?.dockSeconds ?? group.dockSeconds ?? 1),
+            ),
       v = smooth(u),
       head = group.sign;
     const hand = Math.min(0.77, Math.max(0, (width * 0.3) / 0.144));
@@ -226,8 +241,7 @@ export function bodyProgram(group, other) {
         case "drive":
           return (v * approach) / wheelRadius;
         case "head":
-          if (rig?.gaze)
-            return [rig.gaze.pan, 0, rig.gaze.tilt][i] * (withdrawing ? v : 1);
+          if (gaze) return [gaze.pan, 0, gaze.tilt][i] * (withdrawing ? v : 1);
           return (
             [
               head *
@@ -257,11 +271,12 @@ export function bodyProgram(group, other) {
   return { command, armIndices };
 }
 export function wholeDynamics(group, friction) {
-  const other = g2Groups().find((g) => g.side !== group.side);
-  const { command, armIndices } = bodyProgram(group, other);
+  let other = g2Groups().find((g) => g.side !== group.side);
+  let { command, armIndices } = bodyProgram(group, other);
+  let active = group;
   const servos = [],
     wheels = [],
-    tips = [],
+    tips = { l: [], r: [] },
     armGeoms = [];
   let geom = 0;
   function body(name, j) {
@@ -336,7 +351,7 @@ export function wholeDynamics(group, friction) {
       );
       if (wheel) wheels.push(id);
       if (arm) armGeoms.push(id);
-      if (finger && name.startsWith("gripper_" + group.side)) tips.push(id);
+      if (finger) tips[name.startsWith("gripper_l") ? "l" : "r"].push(id);
     }
     for (const next of tree.filter((k) => k.parent === name))
       xml += body(next.child, next);
@@ -350,10 +365,14 @@ export function wholeDynamics(group, friction) {
     const cmd = group.manual ? group.manual() : command(t, q, gap),
       u = data.ctrl,
       bias = data.qfrc_bias;
+    if (cmd.length !== ordered.length || !cmd.every(Number.isFinite))
+      throw new PathError("整机伺服指令无效", t);
     u.set(cmd);
     data.qfrc_applied.set(bias.subarray(6, 6 + cmd.length), 6);
   }
   const baseIndex = (n) => n - geom;
+  const steeringIndex = ordered.findIndex((j) => kind(j) === "steer");
+  let supportLossSamples = 0;
   let wheelCount = 0,
     minWheels = 4,
     dockError = 0,
@@ -388,10 +407,18 @@ export function wholeDynamics(group, friction) {
     actuators: servos.join(""),
     neutralPose,
     drive,
-    armIndices,
+    get armIndices() {
+      return armIndices;
+    },
+    select(next) {
+      if (active.id === next.id && active.posture === next.posture) return;
+      if (active.side !== next.side) other = active;
+      active = { ...next, rig: group.rig, dockSeconds: group.dockSeconds };
+      ({ command, armIndices } = bodyProgram(active, other));
+    },
     feedback,
     index(n) {
-      return tips.map((id) => baseIndex(n) + id);
+      return tips[active.side].map((id) => baseIndex(n) + id);
     },
     check(c, n, t, baseId, floorId, q) {
       const hit = new Set();
@@ -410,12 +437,26 @@ export function wholeDynamics(group, friction) {
           armCollision = true;
       }
       wheelCount = hit.size;
-      if (t > 0.1) minWheels = Math.min(minWheels, wheelCount);
+      // During manual steering the contact solver can drop wheel contacts
+      // for 1–3 samples. Preserve the raw reading and latch a persistent loss.
+      const steering = group.manual && Math.abs(q[7 + steeringIndex]) > 0.01;
+      supportLossSamples =
+        t > 0.1 && wheelCount < 3 ? supportLossSamples + 1 : 0;
+      if (t > 0.1 && (!steering || supportLossSamples >= 4 || wheelCount >= 3))
+        minWheels = Math.min(minWheels, wheelCount);
       const pose = feedback(q);
       peakTilt = Math.max(peakTilt, pose.orientation_error_rad);
       if (
+        !group.manual &&
+        !group.rig?.atHome &&
         !(group.rig?.withdraw <= t) &&
-        t >= (group.dockSeconds ? group.dockSeconds + 0.4 : 2.8)
+        t >=
+          (group.rig?.dockStart ?? 0) +
+            (group.rig?.dockSeconds
+              ? group.rig.dockSeconds + 0.4
+              : group.dockSeconds
+                ? group.dockSeconds + 0.4
+                : 2.8)
       )
         dockError = Math.max(dockError, pose.docking_error_m);
       ordered.forEach((j, i) => {
@@ -425,6 +466,14 @@ export function wholeDynamics(group, friction) {
             q[i + 7] - j.max,
             j.min - q[i + 7],
           );
+      });
+      return wholeError({
+        ...pose,
+        peakTilt,
+        minWheels,
+        dockError,
+        armCollision,
+        limitExcess,
       });
     },
   };
@@ -493,8 +542,8 @@ export function jogControls(gs) {
 export function gazePose(q, gaze) {
   const body = q.slice();
   for (const [name, angle] of [
-    ["idx11_head_joint1", gaze.pan],
-    ["idx13_head_joint3", gaze.tilt],
+    [robots.g2.camera.joints.pan, gaze.pan],
+    [robots.g2.camera.joints.tilt, gaze.tilt],
   ])
     body[7 + jointNames.indexOf(name)] = angle;
   return body;

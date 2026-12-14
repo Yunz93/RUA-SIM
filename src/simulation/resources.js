@@ -8,28 +8,16 @@ export const contracts = {
   Sensor: ["read"],
 };
 export function resourceMap(groups) {
-  const mobile = groups.some((g) => g.whole);
   const list = [
     { id: "state", kind: "Sensor", actions: ["read"], source: "simulator" },
   ];
-  if (mobile)
-    list.push(
-      { id: "chassis", kind: "MobileBase", actions: ["drive", "dock"] },
-      { id: "torso", kind: "Manipulator", actions: ["joint_path"] },
-      { id: "head", kind: "Manipulator", actions: ["joint_path"] },
-      {
-        id: "head_view",
-        kind: "Sensor",
-        actions: ["read"],
-        source: "virtual_camera",
-      },
-    );
+  list.push(...(groups[0]?.resources ?? []));
   for (const g of groups) {
     list.push(
       {
         id: g.id,
         kind: "Manipulator",
-        actions: g.active ? ["tcp_path", "joint_path"] : ["tcp_path"],
+        actions: ["tcp_path"],
         joints: g.names,
       },
       {
@@ -62,17 +50,18 @@ export function bindResources(list, requests) {
     return { id, action };
   });
 }
-export function pickBinding(groups, g) {
+export function motionBinding(groups, g, action) {
+  if (action === "move_head")
+    return bindResources(resourceMap(groups), [
+      ["state", "read"],
+      ["head", "joint_path"],
+    ]);
   return bindResources(resourceMap(groups), [
     ["state", "read"],
-    ...(g.whole
-      ? [
-          ["chassis", "dock"],
-          ["torso", "joint_path"],
-          ["head", "joint_path"],
-        ]
-      : []),
+    ...(g.requires ?? []),
     [g.id, "tcp_path"],
     [g.id + "_tool", "set_width"],
   ]);
 }
+
+export { motionBinding as pickBinding };

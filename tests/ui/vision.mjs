@@ -23,6 +23,12 @@ const act = (a) =>
     .evaluate((b) => b.click());
 const samples = [];
 let mode = "vision";
+const provider = () =>
+  process.argv.includes("--native")
+    ? mode === "assisted"
+      ? "anthropic"
+      : "gemini"
+    : "chat";
 // The fixture knows the test block height but has no access to its simulator
 // coordinates. Find the orange top and gray tray floor in the transmitted JPEG.
 async function pixels(image) {
@@ -66,23 +72,43 @@ async function pixels(image) {
 }
 await p.route("https://fixture.invalid/**", async (route) => {
   const req = route.request().postDataJSON();
-  const [txt, img] = req.messages[1].content;
-  assert.equal(img.type, "image_url");
-  const image = img.image_url.url;
+  let txt, image;
+  if (provider() === "anthropic") {
+    const [img, text] = req.messages[0].content;
+    assert.equal(img.source.media_type, "image/jpeg");
+    txt = text;
+    image = "data:image/jpeg;base64," + img.source.data;
+  } else if (provider() === "gemini") {
+    const [text, img] = req.contents[0].parts;
+    assert.equal(img.inlineData.mimeType, "image/jpeg");
+    txt = text;
+    image = "data:image/jpeg;base64," + img.inlineData.data;
+  } else {
+    const [text, img] = req.messages[1].content;
+    assert.equal(img.type, "image_url");
+    txt = text;
+    image = img.image_url.url;
+  }
   const data = JSON.parse(txt.text);
   assert.match(image, /^data:image\/jpeg;base64,/);
   assert.equal(data.perception, mode);
+  assert.equal(data.robot.camera, "head");
+  assert.ok(data.robot.actions.includes("move_head"));
+  assert.equal(typeof data.sensors.pan_deg, "number");
+  assert.equal(data.robot.actions.includes("move_tcp"), true);
+  assert.equal(data.robot.arms.length, 2);
   assert.ok(!("thinking" in req) && !("reasoning_effort" in req));
-  if (data.rejection) assert.equal(data.stage, "revise_path");
-  else if (!data.estimates?.target || !data.estimates?.destination)
-    assert.equal(data.stage, "localize");
-  else if (!data.last_path) assert.equal(data.stage, "plan_motion");
-  else {
-    assert.equal(data.stage, "evaluate_motion");
+  assert.ok(!("missing" in data));
+  if (data.rejection) assert.equal(data.stage, "blocked");
+  if (data.last_path) {
     assert.ok(data.recent_motion.length <= 5);
     assert.deepEqual(Object.keys(data.recent_motion.at(-1)).sort(), [
+      "action",
+      "arm",
+      "both_pads_ms",
       "contacts",
       "gap_mm",
+      "sim_ms",
       "tcp_xyz_m",
     ]);
   }
@@ -97,7 +123,7 @@ await p.route("https://fixture.invalid/**", async (route) => {
     mode,
     n,
     data.sensors.contacts,
-    data.estimates,
+    data.landmarks,
     data.rejection?.reason,
     image.length,
   );
@@ -111,31 +137,26 @@ await p.route("https://fixture.invalid/**", async (route) => {
   }
   const move = (...points) => ({ action: "move", arm: "left_arm", points });
   const split = mode === "vision";
-  const focus = {
-    action: "focus",
-    ...(n === 2 || (split && n === 4) ? await pixels(image) : {}),
-    grasp_z_m: 0.036,
-    release_z_m: 0.0792,
-  };
-  if (mode === "vision")
-    Object.assign(focus, {
-      target_surface_m: 0.072,
-      destination_surface_m: 0.0174,
-    });
-  if (n === 2) console.log("px", focus.target_px, focus.destination_px);
-  if (split) {
-    if (n === 2) {
-      delete focus.destination_px;
-      delete focus.destination_surface_m;
-      delete focus.release_z_m;
-    } else {
-      delete focus.target_px;
-      delete focus.target_surface_m;
-      delete focus.grasp_z_m;
-    }
+  const focus = { action: "observe", landmarks: [] };
+  if (n === 2 || (split && n === 4)) {
+    const { target_px, destination_px } = await pixels(image);
+    if (n === 2)
+      focus.landmarks.push({
+        name: "target",
+        px: target_px,
+        surface_m: split ? 0.072 : undefined,
+        offset_m: [0, 0, -0.036],
+      });
+    if (!split || n === 4)
+      focus.landmarks.push({
+        name: "destination",
+        px: destination_px,
+        surface_m: split ? 0.0174 : undefined,
+        offset_m: [0, 0, 0.0618],
+      });
   }
   const response = [
-    { action: "look", pan_deg: 0, tilt_deg: 23 },
+    { action: "move_head", pan_deg: 0, tilt_deg: 23 },
     focus,
     ...(split
       ? [
@@ -148,15 +169,27 @@ await p.route("https://fixture.invalid/**", async (route) => {
       { ref: "target", offset_m: [0, 0, 0.09], duration_s: 3.8 },
       { ref: "target", duration_s: 1.3 },
     ),
-    move({ width_mm: 68, duration_s: 0.86 }),
+    { action: "set_gripper", width_mm: 68, duration_s: 0.86 },
     { action: "look", pan_deg: 5, tilt_deg: 24 },
     move({ ref: "destination", arc_m: 0.2, duration_s: 4.4 }),
     move({ width_mm: 94, duration_s: 0.8 }, { duration_s: 1.5 }),
-    { action: "finish" },
+    {
+      action: "finish",
+      answer: "已释放",
+      checks: [
+        { object: "target", xyz_m: [0, 0.249, 0.0537], tolerance_m: 0.04 },
+      ],
+    },
   ][n - 1] ?? { action: "stop" };
+  const text = JSON.stringify(response);
   await route.fulfill({
     headers: { "Access-Control-Allow-Origin": "*" },
-    json: { choices: [{ message: { content: JSON.stringify(response) } }] },
+    json:
+      provider() === "anthropic"
+        ? { content: [{ type: "text", text }] }
+        : provider() === "gemini"
+          ? { candidates: [{ content: { parts: [{ text }] } }] }
+          : { choices: [{ message: { content: text } }] },
   });
 });
 try {
@@ -167,7 +200,7 @@ try {
     await p.selectOption("#speed", "2");
     await act("settings");
     await act("connection");
-    await p.selectOption("#mode", "chat");
+    await p.selectOption("#mode", provider());
     if (mode === "assisted")
       assert.equal(await p.inputValue("#perception"), "vision");
     await p.selectOption("#perception", mode);
@@ -191,10 +224,10 @@ try {
     );
     assert.equal(samples.length, mode === "vision" ? 11 : 8);
     if (mode === "vision") {
-      assert.deepEqual(Object.keys(samples[2].estimates), ["target"]);
+      assert.deepEqual(Object.keys(samples[2].landmarks), ["target"]);
       assert.deepEqual(
-        samples[2].estimates.target,
-        samples[4].estimates.target,
+        samples[2].landmarks.target,
+        samples[4].landmarks.target,
       );
       assert.notDeepEqual(
         samples[1].calibration.forward,
@@ -223,7 +256,7 @@ try {
       (e) => e.type === "return_end",
     ).deviation;
     assert.ok(deviation.rotation < 0.01 && deviation.joint < 0.035);
-    assert.ok(report.result.stable_ms >= 1000);
+    assert.ok(report.result.checks[0].passed);
     assert.doesNotMatch(JSON.stringify(report), /data:image\/jpeg/);
     await p.goto("about:blank");
   }

@@ -28,6 +28,7 @@ jobs:
           npm test
           npm run test:desktop
           npm run test:vision
+          npm run test:vision:native
       - run: node scripts/collect.mjs web
       - uses: actions/upload-artifact@v4
         with:

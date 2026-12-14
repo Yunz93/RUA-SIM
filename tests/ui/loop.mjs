@@ -41,8 +41,8 @@ await p.route("https://fixture.invalid/**", async (route) => {
   console.log(
     obs.round,
     obs.stage,
-    obs.feedback?.contacts,
-    obs.feedback?.height_m,
+    obs.sensors.contacts,
+    obs.objects[0].xyz_m[2],
   );
   if (blocked) {
     const { entered, gate } = blocked;
@@ -50,7 +50,7 @@ await p.route("https://fixture.invalid/**", async (route) => {
     entered.resolve();
     await gate.promise;
   }
-  if (variant === "outage" && obs.stage === "ready") {
+  if (variant === "outage" && obs.stage === "observe") {
     variant = "standard";
     return route.fulfill({
       status: 503,
@@ -60,37 +60,42 @@ await p.route("https://fixture.invalid/**", async (route) => {
   const move = (...points) => ({ action: "move", arm: "left_arm", points });
   const approach = () =>
     move(
-      { ref: "target", offset_m: [0, 0, 0.09], duration_s: 3.8 },
-      { ref: "target", speed_m_s: 0.07 },
+      { ref: "a", offset_m: [0, 0, 0.09], duration_s: 3.8 },
+      { ref: "a", speed_m_s: 0.07 },
     );
-  const f = obs.feedback;
+  const f = obs.sensors;
   function reply() {
-    if (obs.type === "observation")
-      return variant === "missing"
-        ? {}
-        : { skill: "pick_place", target: "a", destination: "b" };
+    if (variant === "missing")
+      return { action: "stop", reason: "未找到明确目标" };
+    if (obs.stage === "start")
+      return {
+        action: "observe",
+        criteria: "将 a 放在托盘内",
+        checks: [{ object: "a", xyz_m: [0, 0.249, 0.0537], tolerance_m: 0.04 }],
+      };
     if (variant === "invalid") return { action: "unknown" };
     if (variant === "halt")
       return { action: "stop", reason: "超出当前双臂可达范围" };
     if (variant === "remoteFar" && obs.stage === "blocked")
       return { action: "ask_user", reason: "请将物体移近机器人" };
-    if (obs.stage === "ready") {
+    if (obs.stage === "observe") {
       if (variant === "adapt" || variant === "remoteFar") return approach();
-      return move({ ref: "target", duration_s: 0.12 });
+      return move({ ref: "a", duration_s: 0.12 });
     }
     if (obs.stage === "blocked") {
       if (variant === "adapt") return { ...approach(), posture: "forward" };
       return approach();
     }
     if (obs.stage === "moved") return approach();
-    if (f.placed) return { action: "finish" };
-    if (f.commanded_width_mm === 94)
+    if (obs.last_path?.points[0].width_mm === 94)
+      return { action: "finish", answer: "已松开物体" };
+    if (f.commanded_gap_mm === 94)
       return move({ width_mm: variant === "low" ? 93 : 68, duration_s: 0.82 });
-    if (f.commanded_width_mm === 93 && f.contacts !== 2)
+    if (f.commanded_gap_mm === 93 && f.contacts !== 2)
       return { ...move({ width_mm: 68, duration_s: 0.8 }), action: "retry" };
-    if (f.height_m < 0.015)
+    if (obs.objects[0].xyz_m[2] < 0.051)
       return move({
-        ref: "destination",
+        xyz_m: [0, 0.249, 0.0792],
         arc_m: variant === "low" ? 0.18 : 0.2,
         duration_s: 4.4,
       });
@@ -209,7 +214,7 @@ try {
     entries
       .locator("pre")
       .evaluateAll((nodes) => nodes.map((n) => JSON.parse(n.textContent)));
-  assert.equal((await readMessages())[0].message.user.type, "observation");
+  assert.equal((await readMessages())[0].message.user.type, "task_observation");
   await entries
     .first()
     .locator("summary")
@@ -281,7 +286,7 @@ try {
   assert.deepEqual(
     calls.slice(2).map((c) => c.stage),
     [
-      "ready",
+      "observe",
       "blocked",
       "moved",
       "feedback",
@@ -291,20 +296,19 @@ try {
       "feedback",
     ],
   );
-  assert.ok(calls[3].feedback.rejection.detail.suggested_duration_s > 0.12);
-  assert.equal(calls[3].feedback.sim_ms, 0);
+  assert.ok(calls[3].rejection.detail.suggested_duration_s > 0.12);
+  assert.equal(calls[3].sim_ms, 0);
   assert.notEqual(calls[2].objects[0].xyz_m[0], calls[4].objects[0].xyz_m[0]);
   assert.equal(calls.at(-1).attempt, 2);
-  assert.ok(calls.at(-1).feedback.sim_ms > 10500);
-  assert.equal(calls.at(-1).feedback.placed, true);
+  assert.ok(calls.at(-1).sim_ms > 10500);
+  assert.equal(calls.at(-1).sensors.contacts, 0);
   const messages = await readMessages();
   assert.equal(messages.length, 2 * calls.length);
   assert.deepEqual(messages.at(-2).message.user, calls.at(-1));
   assert.equal(messages.at(-1).message.assistant.action, "finish");
   assert.equal(messages.at(-3).message.assistant.action, "move");
-  assert.equal(calls.at(-1).history.at(-1).action, "move");
-  assert.ok(calls.at(-1).feedback.peak_m > 0.08);
-  assert.ok(calls.at(-1).feedback.peak_m < 0.22);
+  assert.equal(calls.at(-1).history.at(-1).action, "move_tcp");
+  assert.ok(Math.abs(calls.at(-1).objects[0].xyz_m[2] - 0.0537) < 0.004);
   await click('[data-action="tab"][data-v="2"]');
   const report = JSON.parse(await p.locator("#logs pre").innerText());
   const elapsed = report.events.find((e) => e.type === "completed").sim_ms;
@@ -338,9 +342,9 @@ try {
     null,
     { polling: 50 },
   );
-  assert.match(await p.locator("#logs").innerText(), /不允许的动作/);
+  assert.match(await p.locator("#logs").innerText(), /robot.actions/);
   assert.equal(calls.length - invalidStart, 3);
-  assert.match(calls.at(-1).feedback.previous_request_error, /不允许的动作/);
+  assert.match(calls.at(-1).previous_request_error, /robot.actions/);
   variant = "standard";
   await click("#play");
   await running();
@@ -354,7 +358,7 @@ try {
   await running();
   assert.deepEqual(
     calls.slice(-3).map((c) => c.stage),
-    ["ready", "ready", "blocked"],
+    ["observe", "observe", "blocked"],
   );
   await frames(3);
   await click("#terminate");
@@ -366,20 +370,21 @@ try {
   await act("language");
   await begin();
   await p.waitForFunction(
-    () => document.querySelector("#status").textContent === "任务中止",
+    () => document.querySelector("#status").textContent === "已终止",
     null,
     { polling: 50 },
   );
   assert.match(await p.locator("#logs").innerText(), /未找到明确/);
   await click('[data-action="tab"][data-v="2"]');
   const failed = JSON.parse(await p.locator("#logs pre").innerText());
-  assert.equal(failed.goal, null);
-  assert.equal(failed.state, "failed");
-  assert.ok(!failed.events.some((e) => e.type === "decision"));
+  assert.ok(failed.goal.instruction);
+  assert.equal(failed.state, "terminated");
+  assert.ok(failed.events.some((e) => e.type === "decision"));
   await loadTarget(-0.4);
   variant = "adapt";
   const offset = calls.length;
-  await click("#play");
+  await act("language");
+  await begin();
   for (let i = 0; i < 4; i++) {
     await running();
     await frames(24);
@@ -395,11 +400,11 @@ try {
     null,
     { polling: 50 },
   );
-  assert.equal(calls[offset].selected_goal.target, "a");
-  assert.equal(calls[offset].capabilities.arms.length, 2);
+  assert.ok(!calls[offset].selected_goal);
+  assert.equal(calls[offset].robot.arms.length, 2);
   assert.equal(calls[offset + 2].stage, "blocked");
-  assert.ok(calls[offset + 2].feedback.error);
-  assert.equal(calls[offset + 3].feedback.posture, "forward");
+  assert.ok(calls[offset + 2].rejection.reason);
+  assert.equal(calls[offset + 3].sensors.posture, "forward");
   assert.deepEqual(
     calls[offset].objects[0].xyz_m,
     calls[offset + 2].objects[0].xyz_m,

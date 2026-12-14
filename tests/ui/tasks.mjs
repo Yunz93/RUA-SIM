@@ -1,0 +1,263 @@
+import { chromium } from "playwright-core";
+import assert from "node:assert/strict";
+import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+const browser = await chromium.launch({
+  executablePath: process.env.CHROMIUM || "/usr/bin/chromium",
+  args: ["--enable-unsafe-swiftshader", "--use-angle=swiftshader"],
+});
+const p = await browser.newPage({ viewport: { width: 960, height: 640 } });
+p.setDefaultTimeout(15000);
+const errors = [];
+p.on("pageerror", (e) => {
+  console.error(e);
+  errors.push(e.message);
+});
+const calls = [];
+await p.addInitScript(() => {
+  const raf = window.requestAnimationFrame.bind(window);
+  window.requestAnimationFrame = (cb) => {
+    if (cb.toString().includes("requestAnimationFrame(")) {
+      window.advanceFrame = cb;
+      return 0;
+    }
+    return raf(cb);
+  };
+});
+const click = (selector) =>
+  p
+    .locator(selector)
+    .first()
+    .evaluate((b) => b.click());
+const act = (a) => click('[data-action="' + a + '"]');
+const status = () => p.locator("#status").textContent();
+const time = () => p.locator("#runtime").textContent();
+const frames = (n) =>
+  p.evaluate((n) => {
+    for (let i = 0; i < n; i++)
+      window.advanceFrame(
+        performance.now() + 100000 + (window.tick = (window.tick || 0) + 160),
+      );
+  }, n);
+let script;
+await p.route("https://fixture.invalid/**", async (route) => {
+  const content = route.request().postDataJSON().messages[1].content;
+  const obs = JSON.parse(
+    typeof content === "string" ? content : content[0].text,
+  );
+  calls.push(obs);
+  console.log(
+    obs.round,
+    obs.stage,
+    obs.sim_ms,
+    obs.sensors.base,
+    obs.rejection?.reason,
+  );
+  const reply = obs.rejection
+    ? { action: "stop", reason: obs.rejection.reason }
+    : (script[obs.round - 1] ?? { action: "stop" });
+  await route.fulfill({
+    json: { choices: [{ message: { content: JSON.stringify(reply) } }] },
+    headers: { "Access-Control-Allow-Origin": "*" },
+  });
+});
+async function run(instruction, mode, objects, steps, expected = "completed") {
+  calls.length = 0;
+  script = steps;
+  await p.locator("#reader").setInputFiles({
+    name: "scene.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(
+      JSON.stringify({
+        version: "4.0",
+        friction: 1,
+        type: "g2",
+        sceneId: 3,
+        objects,
+        targetId: null,
+        trayId: null,
+      }),
+    ),
+  });
+  await p.waitForFunction(() => !document.querySelector("#reader").value);
+  await act("settings");
+  await act("connection");
+  await p.selectOption("#mode", "chat");
+  await p.selectOption("#perception", mode);
+  await p.fill("#url", "https://fixture.invalid");
+  await p.fill("#model", "fixture");
+  await click("#saveConnection");
+  await p.fill("#instruction", instruction);
+  await click("#startLoop");
+  for (let i = 0; i < steps.length * 3 + 3; i++) {
+    await p.waitForFunction(
+      () =>
+        !/决策中|等待重试/.test(document.querySelector("#status").textContent),
+      null,
+      { polling: 50, timeout: 30000 },
+    );
+    if (!["转头观察中", "闭环执行中", "回到初始位姿"].includes(await status()))
+      break;
+    await frames(36);
+  }
+  await click('[data-action="tab"][data-v="2"]');
+  const report = JSON.parse(await p.locator("#logs pre").innerText());
+  console.log(instruction, report.state, report.reason, report.result);
+  assert.equal(report.state, expected);
+  assert.equal(calls.length, steps.length);
+  assert.ok(
+    calls.every(
+      (o) =>
+        o.instruction === instruction &&
+        !o.task &&
+        !o.exchange &&
+        !o.goal &&
+        !o.missing,
+    ),
+  );
+  assert.equal(report.goal.instruction, instruction);
+  assert.deepEqual(errors, []);
+  return report;
+}
+try {
+  await p.goto(pathToFileURL(resolve("dist/RUA-SIM.html")).href);
+  await p.waitForSelector("#play svg");
+  await p.addStyleTag({
+    content: "#canvas{width:16px!important;height:16px!important}",
+  });
+  await p.selectOption("#speed", "2");
+  const answer = { action: "finish", answer: "已根据相机画面完成观察" };
+  const scan = await run(
+    "只观察，不要交换物品，报告看到什么",
+    "vision",
+    [],
+    [
+      {
+        action: "move_head",
+        pan_deg: 5,
+        tilt_deg: 23,
+        plan: "观察桌面",
+        criteria: "描述画面",
+      },
+      answer,
+    ],
+  );
+  assert.equal(scan.result.verification, "model");
+  for (const [kind, system] of [
+    ["decision", 2],
+    ["head_motion", 1],
+    ["camera", 0],
+    ["return_end", 0],
+  ]) {
+    assert.equal(
+      scan.events.find((e) => e.type === kind)?.system,
+      system,
+      kind,
+    );
+  }
+  assert.deepEqual(
+    scan.events.find((e) => e.type === "accepted").resources.map((r) => r.id),
+    ["state", "head"],
+  );
+  assert.deepEqual(
+    await p.locator("#systems .system > span:first-child").allTextContents(),
+    ["S2", "S1", "S0"],
+  );
+  assert.equal(calls[1].plan, "观察桌面");
+  assert.ok(
+    calls[1].sim_ms > 0 && Math.abs(calls[1].sensors.tilt_deg - 23) < 1,
+  );
+  assert.ok(
+    scan.events.some(
+      (e) => e.type === "return_end" && e.deviation.joint < 0.035,
+    ),
+  );
+  assert.ok(
+    calls.every((o) => !o.objects && !o.assistance && !o.robot.friction),
+  );
+  assert.ok(!scan.events.some((e) => e.type === "path"));
+  const base = await run(
+    "静候三秒，前倾停靠后退回，再以标准姿态停靠",
+    "truth",
+    [],
+    [
+      { action: "wait", duration_s: 3 },
+      { action: "set_posture", posture: "forward", dock_s: 2 },
+      { action: "move_base", destination: "home" },
+      {
+        action: "move_base",
+        destination: "dock",
+        posture: "standard",
+        dock_s: 2,
+      },
+      { action: "finish", answer: "停靠完成" },
+    ],
+  );
+  assert.equal(calls[1].sim_ms, 3000);
+  assert.deepEqual(
+    calls.map((c) => c.sensors.base),
+    ["home", "home", "dock", "home", "dock"],
+  );
+  for (const { sensors } of calls) {
+    if (sensors.base === "home")
+      assert.equal(sensors.commanded_xyz_m, undefined);
+    else
+      assert.ok(
+        Math.hypot(
+          ...sensors.tcp_xyz_m.map((v, i) => v - sensors.commanded_xyz_m[i]),
+        ) < 0.001,
+      );
+  }
+  assert.equal(base.events.filter((e) => e.type === "return_end").length, 2);
+  const items = [{ id: "a", type: 6, x: 0.93, z: -0.86 }];
+  const shifted = await run(
+    "把方块移近桌面中央十厘米，途中悬停三秒",
+    "truth",
+    items,
+    [
+      {
+        action: "move_tcp",
+        arm: "left_arm",
+        checks: [
+          { object: "a", xyz_m: [0.179, 0.258, 0.036], tolerance_m: 0.012 },
+        ],
+        points: [
+          { ref: "a", offset_m: [0, 0, 0.09], duration_s: 3.8 },
+          { ref: "a", duration_s: 1.5 },
+          { width_mm: 68, duration_s: 0.8 },
+          { offset_m: [0, 0, 0.09], duration_s: 1.6 },
+        ],
+      },
+      { action: "wait", duration_s: 3 },
+      {
+        action: "move_tcp",
+        points: [
+          { offset_m: [-0.1, 0, 0], duration_s: 2 },
+          { offset_m: [0, 0, -0.09], duration_s: 1.6 },
+        ],
+      },
+      { action: "set_gripper", width_mm: 94, duration_s: 0.8 },
+      { action: "finish", answer: "已平移并放下" },
+    ],
+  );
+  assert.equal(calls[2].sim_ms - calls[1].sim_ms, 3000);
+  assert.ok(calls[2].objects[0].xyz_m[2] > 0.1);
+  assert.equal(calls[2].sensors.contacts, 2);
+  assert.equal(calls[2].recent_motion.at(-1).both_pads_ms, 3000);
+  assert.ok(shifted.result.checks[0].passed);
+  const missed = await run(
+    "移动方块",
+    "truth",
+    items,
+    [
+      {
+        ...answer,
+        checks: [{ object: "a", xyz_m: [0, 0, 0.036], tolerance_m: 0.01 }],
+      },
+    ],
+    "failed",
+  );
+  assert.equal(missed.result.checks[0].passed, false);
+} finally {
+  await browser.close();
+}
