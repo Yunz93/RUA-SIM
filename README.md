@@ -2,7 +2,9 @@
 
 **English** · [简体中文](README.zh-CN.md)
 
-Run a pick-and-place task in a simulated robot workcell. Watch the gripper make contact, follow the object into the tray, and inspect what happened from the robot’s head camera. The built-in AgiBot G2 scene runs offline without an API key.
+[**Download RUA SIM**](https://github.com/Yunz93/RUA-SIM/releases/latest) · [Watch the demo](docs/media/pick-and-place.mp4) · [Connect a model](#connect-a-model-optional)
+
+Give a simulated robot one instruction, then watch it work from the head camera or a free camera. Try a pick-and-place task or swap two blocks offline with the built-in AgiBot G2. Connect a model to let it choose the next action from camera images, gripper contact and motion feedback.
 
 [![G2 picks up a blue cube and places it in the tray](docs/media/preview.gif)](docs/media/pick-and-place.mp4)
 
@@ -12,12 +14,14 @@ Recorded in RUA SIM using the offline planner. The video shows the instruction, 
 
 ## Open RUA SIM
 
-| Platform | How to start |
-| --- | --- |
-| Browser | Extract the web package and open `RUA-SIM.html` in a desktop browser with WebGL 2 and WebAssembly enabled. |
-| macOS | Open the DMG for Apple Silicon or Intel, then drag RUA SIM to Applications. |
-| Windows | Run the x64 installer and open RUA SIM from the Start menu. |
-| Linux | Install the Debian package or make the AppImage executable and open it. |
+Open [Releases](https://github.com/Yunz93/RUA-SIM/releases/latest) and choose a file under **Assets**. For the quickest start, download `RUA-SIM-web.zip`. The source archives contain the project files for developers.
+
+| Platform | Download | How to start |
+| --- | --- | --- |
+| Browser | `RUA-SIM-web.zip` | Extract the ZIP and open `RUA-SIM.html` in a desktop browser with WebGL 2 and WebAssembly enabled. |
+| macOS | `aarch64.dmg` for Apple Silicon or `x64.dmg` for Intel | Open the disk image and drag RUA SIM to Applications. |
+| Windows | x64 `.exe` | Run the installer and open RUA SIM from the Start menu. |
+| Linux | x64 `.deb` or `.AppImage` | Install the Debian package or make the AppImage executable and open it. |
 
 The interface is in Simplified Chinese. The control names below match the labels on screen.
 
@@ -53,11 +57,11 @@ In offline mode, to swap the two cubes, leave the tray empty and enter `Swap the
 
 ## Connect a model (optional)
 
-Open **配置服务** (Configure service). Choose **DeepSeek**, **Anthropic Messages** or **Gemini generateContent** to prefill the service address. Enter the model ID and API key. For **OpenAI 兼容**, enter a base URL or the full Chat Completions endpoint. Existing DeepSeek connections work under this option. For **HTTP JSON**, use a POST endpoint that returns one action following the instructions in each v4 request. Each option saves its settings separately. Check the displayed request address, choose a perception mode, then select **应用并编辑指令**. Start a run with **开始闭环**. The model receives feedback after each step and can revise the next motion.
+1. Open **配置服务** (Configure service). Select **DeepSeek**, **Anthropic Messages** or **Gemini generateContent** to fill in the service address. For the official DeepSeek Flash connection, use `https://api.deepseek.com` and model ID `deepseek-flash`.
+2. Enter the model ID and API key. Check the request address and choose a perception mode. The app saves each provider’s settings separately. On desktop, the option to remember a key uses the system credential store.
+3. Select **应用并编辑指令** (Apply and edit), enter one instruction and select **开始闭环** (Start). After each action the model receives a fresh observation and decides whether to continue, retry or finish.
 
-Try `Describe the table without moving anything` or `Move the block 10 cm toward the center and hold it in the air for 3 seconds on the way`. The model chooses actions from the capabilities of the current robot. G2 can dock, withdraw, adjust its posture and switch arms after parking the active arm.
-
-When the model finishes, the robot releases its grip and returns home. **模型确认完成** shows the model’s assessment. **位置验收通过** means the simulator also checked the final positions against tolerances supplied by the model.
+**OpenAI 兼容** accepts a base URL or a full Chat Completions endpoint. **HTTP JSON** takes a full POST URL for a service that returns one action following the instructions in each v4 request.
 
 | Mode | What the model receives |
 | --- | --- |
@@ -65,6 +69,24 @@ When the model finishes, the robot releases its grip and returns home. **模型�
 | 视觉辅助 · RGB-D | RGB observations plus depth and image-region cues |
 | 仿真真值 · Ground truth | Simulated object identities, poses, dimensions and physical properties for comparison |
 
-Both camera modes require image input. External services receive your instruction and observations and may charge per request. Choose **离线规则** to keep the task local. If a visual request times out, select **继续** to observe again and retry.
+Both camera modes require image input. An external service receives the instruction and observations and may charge for each request. A task can use up to 24 rounds. Choose **离线规则** to keep the task local.
 
-RUA SIM is a simulator. A successful run does not establish that the same motion is safe on physical hardware.
+## Try a closed-loop task
+
+Start each example in the original G2 layout. Try RGB for observation and ground truth for precise distances.
+
+| Goal | Instruction |
+| --- | --- |
+| Observe | `Look down and count the blocks. Report their colors without moving them.` |
+| Move one block | `Put the blue block in the gray tray. Leave the orange block where it is.` |
+| Move a precise distance | `Move the orange block 6 cm along the negative world X axis. Leave everything else in place.` |
+| Test timing | `Lift the blue block 8 cm, hold it still for 2 seconds, then put it back.` |
+
+## Follow the run
+
+- **执行进度** shows the total path duration. Scroll through the steps to inspect earlier motions. In **运行日志**, expand **发送** and **接收** to compare each request and reply. Model response time is separate from simulation time.
+- **S2** plans the next action. **S1** checks and executes the path, including docking and arm changes. **S0** reports joint motion and contact. An unreachable path goes back to the planner for adjustment.
+- If a request times out, select **继续** to observe again. If the target overlaps an obstacle, check the requested distance and the available space before retrying. To change the instruction, stop the run and start a new one.
+- On completion the robot releases its grip and returns home. **模型确认完成** reports the model’s assessment. **位置验收通过** means the simulator also checked the final positions against the model’s tolerances.
+
+RUA SIM is a simulator. Verify motions independently before using physical hardware.
