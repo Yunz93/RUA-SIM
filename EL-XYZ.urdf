@@ -1,0 +1,27 @@
+<?xml version="1.0"?>
+<robot name="EL-XYZ">
+  <material name="oxide"><color rgba="0.83 0.36 0.085 1"/></material>
+  <material name="dark"><color rgba=".19 .21 .20 1"/></material>
+  <material name="light"><color rgba=".86 .87 .84 1"/></material>
+  <link name="mount">
+    <visual><origin xyz="0 0 .02"/><geometry><box size=".23 .23 .04"/></geometry><material name="dark"/></visual>
+    <visual><origin xyz="0 0 .29"/><geometry><box size=".08 .08 .54"/></geometry><material name="light"/></visual>
+    <visual><origin xyz=".29 0 .585"/><geometry><box size="1.08 .064 .062"/></geometry><material name="dark"/></visual>
+    <visual><origin xyz=".29 -.033 .585"/><geometry><box size="1.08 .008 .012"/></geometry><material name="oxide"/></visual>
+  </link>
+  <link name="cross_rail">
+    <visual><origin xyz="0 0 .54"/><geometry><box size=".10 .11 .06"/></geometry><material name="oxide"/></visual>
+    <visual><origin xyz="0 0 .50"/><geometry><box size=".058 .94 .054"/></geometry><material name="light"/></visual>
+  </link>
+  <link name="carriage">
+    <visual><origin xyz="0 0 .46"/><geometry><box size=".09 .09 .09"/></geometry><material name="oxide"/></visual>
+  </link>
+  <link name="head">
+    <visual><origin xyz="0 0 .29"/><geometry><box size=".044 .044 .45"/></geometry><material name="dark"/></visual>
+    <visual><origin xyz="0 0 .05"/><geometry><box size=".19 .05 .04"/></geometry><material name="oxide"/></visual>
+    <visual><origin xyz="0 0 .024"/><geometry><box size=".19 .044 .014"/></geometry><material name="light"/></visual>
+  </link>
+  <joint name="stage_z" type="prismatic"><parent link="carriage"/><child link="head"/><axis xyz="0 0 1"/><limit lower=".01" upper=".38" effort="50" velocity="1.1"/></joint>
+  <joint name="stage_x" type="prismatic"><parent link="mount"/><child link="cross_rail"/><axis xyz="1 0 0"/><limit lower="-.2" upper=".78" effort="50" velocity="1.1"/></joint>
+  <joint name="stage_y" type="prismatic"><parent link="cross_rail"/><child link="carriage"/><axis xyz="0 1 0"/><limit lower="-.46" upper=".46" effort="50" velocity="1.1"/></joint>
+</robot>

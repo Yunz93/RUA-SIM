@@ -1,0 +1,9 @@
+# Preserve byte-exact assets and checksums on Windows, Linux and macOS.
+* text=auto eol=lf
+*.urdf -text
+*.dae -text
+*.DAE -text
+*.STL binary
+*.stl binary
+*.pdf binary
+*.png binary

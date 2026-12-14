@@ -1,0 +1,224 @@
+{
+  "model": "g2_crs_omnipicker",
+  "source": "AgibotTech/genie_sim_robot_model@fb6de335f6a293605204a17608cf0b22b1fef6de",
+  "urdf": {
+    "name": "g2_crs_omnipicker",
+    "sha256": "8bad0cb34a94dfa7bd0961781adb4c67653c634cb31a0c6dcbce8edea5fabdab",
+    "links": 56,
+    "joints": 55,
+    "moving": 46,
+    "mimic": 14,
+    "loops": 4,
+    "mass_kg": 165.28881412419508,
+    "collision_count": 74,
+    "collisions": {
+      "cylinder": 6,
+      "box": 3,
+      "mesh": 27,
+      "sphere": 38
+    },
+    "collision_meshes": 17,
+    "visual_meshes": 34,
+    "assets_sha256": "8e55d2abd441eab121153ae988fcc575e37095974861cf7cffed8ff6479d78ed"
+  },
+  "dt_s": 0.002,
+  "asset_joints": 55,
+  "moving_joints": 46,
+  "resources": [
+    {
+      "id": "state",
+      "kind": "Sensor",
+      "actions": [
+        "read"
+      ],
+      "source": "simulator"
+    },
+    {
+      "id": "chassis",
+      "kind": "MobileBase",
+      "actions": [
+        "drive",
+        "dock"
+      ]
+    },
+    {
+      "id": "torso",
+      "kind": "Manipulator",
+      "actions": [
+        "joint_path"
+      ]
+    },
+    {
+      "id": "head",
+      "kind": "Manipulator",
+      "actions": [
+        "joint_path"
+      ]
+    },
+    {
+      "id": "head_view",
+      "kind": "Sensor",
+      "actions": [
+        "read"
+      ],
+      "source": "virtual_camera"
+    },
+    {
+      "id": "left_arm",
+      "kind": "Manipulator",
+      "actions": [
+        "tcp_path",
+        "joint_path"
+      ],
+      "joints": [
+        "idx21_arm_l_joint1",
+        "idx22_arm_l_joint2",
+        "idx23_arm_l_joint3",
+        "idx24_arm_l_joint4",
+        "idx25_arm_l_joint5",
+        "idx26_arm_l_joint6",
+        "idx27_arm_l_joint7"
+      ]
+    },
+    {
+      "id": "left_arm_tool",
+      "kind": "Gripper",
+      "actions": [
+        "set_width"
+      ],
+      "opening_m": 0.094
+    },
+    {
+      "id": "right_arm",
+      "kind": "Manipulator",
+      "actions": [
+        "tcp_path",
+        "joint_path"
+      ],
+      "joints": [
+        "idx61_arm_r_joint1",
+        "idx62_arm_r_joint2",
+        "idx63_arm_r_joint3",
+        "idx64_arm_r_joint4",
+        "idx65_arm_r_joint5",
+        "idx66_arm_r_joint6",
+        "idx67_arm_r_joint7"
+      ]
+    },
+    {
+      "id": "right_arm_tool",
+      "kind": "Gripper",
+      "actions": [
+        "set_width"
+      ],
+      "opening_m": 0.094
+    }
+  ],
+  "runs": [
+    {
+      "group": "left_arm",
+      "trial": "standard",
+      "pass": true,
+      "peak_mm": 240.16809104990912,
+      "stable_ms": 2651.9999999999295,
+      "travel_mm": 154.8073898945902,
+      "dock_peak_mm": 0.1928870340854568,
+      "min_wheels": 4,
+      "angle_error_rad": 0.00012927677913473248,
+      "max_position_limit_violation_rad": 0,
+      "max_idle_arm_error_rad": 0.0001964493303547865,
+      "arm_collision": false,
+      "peak_speed_ratio_20ms": 0.7183399707107289,
+      "fastest": "idx02_body_joint2"
+    },
+    {
+      "group": "left_arm",
+      "trial": "disturbance",
+      "pass": true,
+      "peak_mm": 240.1826651656607,
+      "stable_ms": 2651.9999999999295,
+      "travel_mm": 154.79975303413306,
+      "dock_peak_mm": 0.20042658630276436,
+      "min_wheels": 4,
+      "angle_error_rad": 0.00017605534224546287,
+      "max_position_limit_violation_rad": 0,
+      "max_idle_arm_error_rad": 0.0005147420397699776,
+      "arm_collision": false,
+      "peak_speed_ratio_20ms": 0.7183399707107289,
+      "fastest": "idx02_body_joint2"
+    },
+    {
+      "group": "left_arm",
+      "trial": "slip",
+      "pass": false,
+      "peak_mm": 0.4814757763646274,
+      "stable_ms": 0,
+      "travel_mm": 154.80756618304991,
+      "dock_peak_mm": 0.1927020933548793,
+      "min_wheels": 4,
+      "angle_error_rad": 0.00012927677913473248,
+      "max_position_limit_violation_rad": 0,
+      "max_idle_arm_error_rad": 0.0001964493303547865,
+      "arm_collision": false,
+      "peak_speed_ratio_20ms": 0.7183399707107289,
+      "fastest": "idx02_body_joint2"
+    },
+    {
+      "group": "right_arm",
+      "trial": "standard",
+      "pass": true,
+      "peak_mm": 240.21407252844182,
+      "stable_ms": 2651.9999999999295,
+      "travel_mm": 154.80773746124677,
+      "dock_peak_mm": 0.19251728005174634,
+      "min_wheels": 4,
+      "angle_error_rad": 0.00012927414775886335,
+      "max_position_limit_violation_rad": 0,
+      "max_idle_arm_error_rad": 0.00020143001179218079,
+      "arm_collision": false,
+      "peak_speed_ratio_20ms": 0.7183399711954628,
+      "fastest": "idx02_body_joint2"
+    },
+    {
+      "group": "right_arm",
+      "trial": "disturbance",
+      "pass": true,
+      "peak_mm": 240.2055561385206,
+      "stable_ms": 2651.9999999999295,
+      "travel_mm": 154.79941277748654,
+      "dock_peak_mm": 0.20079521597414596,
+      "min_wheels": 4,
+      "angle_error_rad": 0.00018681026146730742,
+      "max_position_limit_violation_rad": 0,
+      "max_idle_arm_error_rad": 0.0005122739291929523,
+      "arm_collision": false,
+      "peak_speed_ratio_20ms": 0.7183399711954628,
+      "fastest": "idx02_body_joint2"
+    },
+    {
+      "group": "right_arm",
+      "trial": "slip",
+      "pass": false,
+      "peak_mm": 0.33557924359778335,
+      "stable_ms": 0,
+      "travel_mm": 154.80803068413596,
+      "dock_peak_mm": 0.19220001239535292,
+      "min_wheels": 4,
+      "angle_error_rad": 0.00012927414775886335,
+      "max_position_limit_violation_rad": 0,
+      "max_idle_arm_error_rad": 0.00020143001179218079,
+      "arm_collision": false,
+      "peak_speed_ratio_20ms": 0.7183399711954628,
+      "fastest": "idx02_body_joint2"
+    }
+  ],
+  "jog": {
+    "steering_rad": 1.25,
+    "travel_m": 0.12,
+    "final": [
+      0.11260220270917373,
+      0.939281907569272,
+      -0.820099034785885
+    ]
+  }
+}

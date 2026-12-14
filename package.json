@@ -1,0 +1,31 @@
+{
+  "name": "rua-sim",
+  "version": "4.0.0",
+  "description": "",
+  "directories": {
+    "doc": "docs"
+  },
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node physics-test.mjs && node protocol-test.mjs && node policy-test.mjs && node g2-test.mjs && node test.mjs && node e2e.mjs && node g2-ui.mjs",
+    "test:physics": "node physics-test.mjs",
+    "start": "node gateway.mjs",
+    "test:g2": "node g2-test.mjs",
+    "test:llm": "node g2-llm.mjs",
+    "test:deepseek": "node deepseek-g2.mjs"
+  },
+  "keywords": [],
+  "author": "",
+  "type": "module",
+  "dependencies": {
+    "@mujoco/mujoco": "^4.1.0",
+    "esbuild": "^0.28.2",
+    "lucide": "^0.468.0",
+    "playwright-core": "^1.66.0",
+    "three": "^0.180.0"
+  },
+  "private": true,
+  "devDependencies": {
+    "prettier": "^3.10.2"
+  }
+}

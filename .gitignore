@@ -1,0 +1,23 @@
+# Local dependencies, environments and credentials
+node_modules/
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.gguf
+*.safetensors
+*.log
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+# Local runs and archives
+/G2-LLM-*/
+/field/run-*/
+/field/single-test/
+*.zip
