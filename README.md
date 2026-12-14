@@ -1,134 +1,64 @@
-# RUA SIM · 智元 G2 整机仿真
+# RUA SIM
 
-先打开 [RUA-SIM.html](RUA-SIM.html) 运行整机。打开 [闭环验收回放](field/rua-results/review.html) 可查看本次 Qwen3 的 17 次回复、控制器反馈和 4 个工况的独立评分。回放和浏览器工作台分开运行。默认工作台使用离线规则，配置外部服务后才调用模型。原生相机闭环的运行说明见 [field/README.md](field/README.md)。
+**English** · [简体中文](README.zh-CN.md)
 
-下载后解压，打开 RUA-SIM.html。首屏默认使用智元 G2 工位。运行需要支持 WebAssembly 和 WebGL 2 的桌面浏览器，离线仿真无需联网、Python、CUDA 或模型权重。若本地文件被浏览器禁用，在解压目录执行 `node gateway.mjs`，访问输出的本机地址。已在 Linux Chromium 验证。
+Run a pick-and-place task in a simulated robot workcell. Watch the gripper make contact, follow the object into the tray, and inspect what happened from the robot’s head camera. The built-in AgiBot G2 scene runs offline without an API key.
 
-## G2 快速操作
+[![G2 picks up a blue cube and places it in the tray](docs/media/preview.gif)](docs/media/pick-and-place.mp4)
 
-1. 点击「运行」。底盘从距目标停靠点 155 mm 的位置起步，四轮滚动前进，躯干调整姿态，头部转向选定侧。停靠后机械臂接近物体、夹取、搬运并释放。任务结束时机械臂回到停靠姿势，底盘保持停靠。「重置」恢复起步位置。
-2. 点击「自然语言指令」，输入“把蓝色小方块放入灰色托盘”。检查生成结果中的 right_arm。橙色小方块对应 left_arm。也能通过任务卡片或物体 ID 指定。左右均按机器人自身方向区分。
-3. 打开右侧「整机」查看底盘位置、车轮接地、躯干、头部和双臂角度。选择「头部相机」查看随头部运动的虚拟相机。下方「关节状态」列出全部 46 个非固定关节，「协议消息」列出绑定资源。相机无实机内参标定，不参与控制。
-4. 「整机试动」从初始状态启动独立的物理仿真。可调四轮共同转角和滚动行程，以及躯干 5 轴、头部 3 轴、两侧各 7 轴和两个夹爪主关节。先设置转角，等车轮转到位再调整行程，即可观察横向移动。滑块为伺服目标，实际值看关节状态。试动可能发生碰撞，退出即复位。试动要求场景中有目标和托盘。
-5. 在抓取前的接近阶段点「扰动目标」让目标横移 50 mm。「物理 → 低摩擦」可复现夹持失败。当前工位使用 72 mm 方块，模拟可用开度 94 mm，普通桌面预设中的 117 mm 方块会触发能力检查。
-6. 通过「机器人 → 智元 G2」重新加载工位，或用「打开项目」载入 G2-project.json。切回原版桌面可选「场景 → 桌面抓放」，也可用 URL 片段 #bench。请在切换模板前保存布局。
+[Watch the full demo · MP4 · 25 seconds](docs/media/pick-and-place.mp4)
 
-## 整机模型与验证边界
+Recorded in RUA SIM using the offline planner. The video shows the instruction, grasp, placement, return to the starting pose, head camera and collision view.
 
-采用 [AgibotTech 官方 GenieSim 模型](https://github.com/AgibotTech/genie_sim_robot_model/tree/fb6de335f6a293605204a17608cf0b22b1fef6de/robots/genie/g2) 的 CRS 双臂和 Omnipicker 双夹爪变体。56 个连杆、55 个关节中有 9 个固定关节。46 个非固定关节由 8 个底盘转向与轮轴关节、5 个躯干关节、3 个头部关节、14 个臂关节和 16 个夹爪关节组成。每个夹爪各有 1 个主动关节和 7 个跟随关节。这不是 46 个独立可控自由度。原始来源、许可证与转换脚本在 g2/ 目录。
+## Open RUA SIM
 
-- MuJoCo 单个世界中同时运行六自由度浮动底盘、四个 URDF 圆柱轮、躯干、头部、双臂、双夹爪、地面和桌面物体。车轮经伺服驱动，底盘位姿由动力学计算。两个机械臂均留在同一个求解器中，抓放每次由一个执行组完成，另一侧保持初始关节目标。试动允许调节两侧。
-- 读取上游连杆质量、重心和惯量。对 body_link4、head_link1 中不满足惯量三角条件的数据启用 MuJoCo balanceinertia。仿真增加了关节电枢惯量、位置伺服增益和额外的偏置力补偿，补偿不计入驱动器力矩限幅。接触材料、开度映射、进场距离、躯干目标和固定的抓放姿态均为仿真设定，未经实机标定。不能据此判断实机负载、控制精度或安全性。
-- 机械臂、躯干、头部、车轮和夹爪共使用全部 74 个 URDF 碰撞体。38 个球、6 个圆柱、3 个盒体和 27 个网格实例共用 17 个原始 STL。MuJoCo 按凸包处理网格。三维外观使用减面的 DAE，碰撞视图用橙色显示有接触几何的部位。上游未定义碰撞的底盘外壳等部位没有额外添加碰撞体。环境物品和桌面参与碰撞，桌腿仅显示。臂间接触检查未覆盖所有自碰撞。
-- 夹爪按主关节及 mimic 比率和偏移量发送位置目标，没有求解 4 个 loop_joint 闭链约束。只有两侧末节与目标实际接触才会计入双指夹持。开度反馈使用 MuJoCo 对两末节几何的距离查询。
-- 进场、躯干调姿和头部指向使用预定曲线。手臂按预定停靠坐标和躯干姿态求逆解。未接入 SLAM、任意路线导航、全身最优控制、双手协同搬运或实机。六类资源契约见 src/resources.js。G2 使用移动底盘、机械臂类运动组、夹爪和传感器。足式底盘与灵巧手仅实现接口及能力校验，不能在该模型上验收。
-- 「导出记录」包含 metrics 数组，每秒 20 个样本。whole.body 前 7 项为渲染世界 Y 向上的浮动基座 xyz、四元数 wxyz，后续是 protocol.whole.joint_order 对应的角度，单位为 rad。whole.base_xyz_m 为工作台 Z 向上坐标。joint_feedback 和 joint_setpoint 仅是选中手臂。左右命令、车轮和跟随关节顺序由名称解析。
-- 任务必须满足原有抓放验收，还会检查整机状态有限、姿态误差不超过 0.035 rad、0.1 s 后至少三轮接地、2.8 s 后停靠位置偏差不超过 5 mm、无臂身碰撞、关节位置越界量不超过 0.001 rad。接触与整机检查周期 10 ms。G2-validation.json 中 pass 表示抓放是否完成，低摩擦试验的预期为 false。其余工况的成功不代表任意场景都能成功。
-- `npm run test:g2` 运行六次整机抓放、四轮转向、接口与异常检查。运行 `node g2-test.mjs --save` 重新生成 G2-validation.json。本次四组正常和扰动抓放均完成，两组低摩擦均未通过抓放判定。完整数值见 [G2-validation.json](G2-validation.json)。
+| Platform | How to start |
+| --- | --- |
+| Browser | Extract the web package and open `RUA-SIM.html` in a desktop browser with WebGL 2 and WebAssembly enabled. |
+| macOS | Open the DMG for Apple Silicon or Intel, then drag RUA SIM to Applications. |
+| Windows | Run the x64 installer and open RUA SIM from the Start menu. |
+| Linux | Install the Debian package or make the AppImage executable and open it. |
 
-## 检查模型与独立复现
+The interface is in Simplified Chinese. The control names below match the labels on screen.
 
-- 「机器人 → 导入 URDF → 智元 G2」或选择包内 g2/G2.urdf，可试动全部 32 个非跟随活动关节。点击「载入 G2 整机工位」恢复工位初始姿态。此路径只接受与内置 G2 文件匹配的版本，使用随附网格。修改官方模型请替换构建源并重新运行构建。自定义单链走通用导入器。
-- 「整机 → 显示碰撞体」可在运行中检查接触几何。「模型详情」可下载 G2.urdf 和带内嵌凸包顶点的工位 MJCF。工位 XML 使用初始布局和当前摩擦、质量参数，包含执行器，不含规划器、偏置补偿循环或渲染用 DAE。导出时机器人采用起始姿态，不保存当前运行进度。
-- 构建从 g2/G2.urdf、原始 STL 和已校验的视觉缓存生成 g2/model.json、field/g2.json 和 RUA-SIM.html。运行 `cd field` 后执行 `python -m unittest test_urdf test_field`，独立检查原始文件摘要和物理引擎实际加载的连杆、碰撞体及执行器，重新评分闭环记录。依赖见 field/requirements.txt。
-- 用原生 MuJoCo 加载随包工位，检查待机运行。该例在项目根目录执行，使用 Y 向上坐标系。
+## Run your first task
 
-```python
-import mujoco as mj
-m = mj.MjModel.from_xml_path("RUA-SIM-G2.xml")
-d = mj.MjData(m)
-mj.mj_resetDataKeyframe(m, d, m.key("start").id)
-mj.mj_forward(m, d)
-for _ in range(500):
-    d.qfrc_applied[6:52] = d.qfrc_bias[6:52]
-    mj.mj_step(m, d)
-print(d.time, d.qpos[:7])
-```
+1. Open **G2 整机工位** and select **运行** (Run) to put the orange cube in the tray.
+2. To try the blue cube shown in the video, select **输入指令** (Enter instruction). Replace the text with `Move #c into tray #b` and press **Enter**. In the initial G2 scene, `#c` is the blue cube and `#b` is the gray tray. You can also click the object and tray chips to compose the instruction.
+3. Follow **执行进度** (Progress) on the right. A successful run leaves the cube in the tray and returns the robot to its starting pose.
 
-## 通用桌面工作台
+![G2 workbench with the scene tree, task controls and run log](docs/media/workbench.png)
 
-以下说明适用于原版桌面场景和单条 URDF 执行链。G2 的接入方式、碰撞和反馈定义以上文为准。
+| To | Use |
+| --- | --- |
+| Pause or resume | **Space** or the top playback button |
+| Stop a closed-loop run | **终止** or **Esc** with no dialog open |
+| Inspect the workcell | Drag the background to orbit, scroll to zoom, or use the camera menu in the upper left of the viewport |
+| Move an object | Select the move tool and drag the object, or edit its coordinates in **属性** |
+| Keep a layout | Choose **保存项目** before switching scenes. Use **打开项目** to restore the JSON file. |
+| Get help | Select **?** in the toolbar or an open dialog |
 
-离线工作台将单次抓放从中文指令一直执行到 MuJoCo 物理验收。仿真在浏览器内完成，无需 CUDA、VLA 权重、Python 或独立显卡。请使用支持 WebGL 2 和 WebAssembly 的桌面浏览器。当前验证环境为 Linux Chromium，测试通过内存加载 HTML 和本地 HTTP 运行，未覆盖全部浏览器、操作系统或本地文件策略。
+## Inspect a grasp
 
-## 1　EL-Reach 桌面演示
+| [Transfer](docs/media/transfer.png) | [Head camera](docs/media/camera.png) | [Collision geometry](docs/media/collision.png) |
+| --- | --- | --- |
+| ![G2 carrying the blue cube](docs/media/transfer.png) | ![The tray from the robot’s head camera](docs/media/camera.png) | ![G2 collision shapes highlighted in orange](docs/media/collision.png) |
 
-1. 打开 RUA-SIM.html 后选择「场景 → 桌面抓放」。若浏览器禁止打开本地文件，解压完整包，在该目录用 Node.js 22+ 执行 `node gateway.mjs`，访问终端显示的本机地址。运行已构建的版本无需 npm 安装。
-2. 点击顶部文件夹打开 EL-Reach-project.json。也可以在「机器人 → 导入 URDF」选择旋转臂示例，依次点「配置执行组」「应用到工作台」。示例内置于离线文件。
-3. 在右侧「自然语言指令」输入“把橙色方块放进灰色托盘”。点击「生成任务」，查看所选物体和路径检查结果，再点「运行仿真」。可使用 #a、#b 等 ID 消除重名歧义。离线模式用颜色、形状和 ID 匹配一条抓放指令，复杂意图可配置外部模型。
-4. 在接近阶段早期点击「扰动目标 · 5 cm」。在「物理数据」查看高度曲线，在「关节状态」查看关节值，在「协议消息」查看运行编号、执行组、事件和结果。点击控制台下载图标导出实验 JSON。
-5. 选择「机器人 → 导入 URDF → 直角坐标示例」，绑定后直接运行。同一任务也可切换到内置六轴、七轴和双臂中的一只手。选择「物理 → 低摩擦」观察滑落。把 EL-Reach 夹爪最大开度从 148 mm 改为 80 mm，可验证开度不足的拒绝流程。
-6. 在资产库增加物品，切换移动工具拖动，或在属性页改坐标、删除。点击任务卡片手动选择目标和托盘。顶部保存按钮保存初始布局、物理参数、目标 ID、正在使用的自定义 URDF、网格和执行组配置。运行时扰动、自然语言原文、服务地址和密钥不进入项目。实验报告另含指令原文和模型名，分享前请检查。
+- Open **整机** (Robot) to switch to **头部相机** (Head camera) or **显示碰撞体** (Show collision geometry). Changing the viewport does not change the camera feed sent to the planner.
+- Try **物理 → 低摩擦** (Physics → Low friction) to see how slipping affects a grasp. Changing the preset resets the run.
+- Check **运行日志** (Run log) and **物理数据** (Physics data) below the viewport. The download button exports the run record.
+- To try your own robot, open **机器人 → 导入 URDF**. Select the URDF and any external STL or OBJ files together, then use **配置执行组** to assign the end link and gripper.
 
-示例实验报告 EL-Reach-report.json 来自演示录像。抓取 120 g 方块时纠偏一次，最高抬升约 244 mm，释放后连续稳定 2652 ms。录像按仿真时钟采样并加入配置界面停帧，不能用来衡量机器的实时速度。不同扰动时间可能得到略有差异的测量值。
+## Connect a model (optional)
 
-## 2　导入本体
+Open **配置服务** (Configure service). For an OpenAI-compatible service, enter its base URL, model ID and API key if required. Check the displayed request address, choose a perception mode, then select **应用并编辑指令**. Start a run with **开始闭环**. The model receives feedback after each step and can revise the next motion.
 
-同时选择一个 .urdf 或 .xml 以及它引用的 STL、OBJ 文件，总计不超过 64 MB。按文件名匹配，不下载外部资源。支持 fixed、revolute、continuous 和 prismatic，有根树、几何、限位及引用检查。通用导入器暂不支持 Xacro、mimic、DAE、闭链和贴图。可以预览的本体未必能执行指定轨迹。
+| Mode | What the model receives |
+| --- | --- |
+| 纯视觉自主 · RGB | Camera images, calibration and robot feedback. This is the default for external models. |
+| 视觉辅助 · RGB-D | RGB observations plus depth and image-region cues |
+| 仿真真值 · Ground truth | Simulated object identities, poses, dimensions and physical properties for comparison |
 
-- 选末端连杆后从根节点自动推导链上的具名关节，按物理顺序映射，忽略 XML 声明顺序。试动值作为数值逆解的种子。执行组需含 3～16 个活动关节，单次选择一条链，旁支不驱动。
-- 世界坐标为右手系，桌面中心为原点，Z 向上。配置表使用毫米，基座默认位于 (-297, 54, 0)。TCP 是工具中心相对末端连杆的局部偏移。预置待机 TCP 为 (123, -117, 315) mm，运动全程末端坐标系须与世界同向。求解失败可调整关节种子、TCP、基座或物体位置。
-- 双指选末端直接连接的两个平移关节。沿末端 X 轴对称开合，左右指中心相对 TCP 的 Y、Z 偏移为零。每侧采用厚 18 mm 的标准碰撞指垫，开度取两内侧距离；行程须覆盖从零到指定最大开度。也可将两项同时设为虚拟指垫。推荐导入 EL-Reach.urdf 或 EL-XYZ.urdf。旧版 EL-Scout 是单活动指的检查示例。
-- EL-Reach 配置为 tool、TCP (0, 0, -170) mm、left_jaw / right_jaw、148 mm。EL-XYZ 配置为 head、TCP (0, 0, 0) mm、虚拟双指、138 mm。直线轴刻意以 Z、X、Y 的顺序写入文件，映射应为 X、Y、Z。
+Both camera modes require image input. External services receive your instruction and observations and may charge per request. Choose **离线规则** to keep the task local. If a visual request times out, select **继续** to observe again and retry.
 
-## 3　接入外部规划服务
-
-在「配置 → 规划服务」中选择模式。使用「应用并编辑指令」保存当前页配置，点「生成任务」才会发请求。浏览器直连支持 HTTPS 或回环 HTTP，要求服务允许相应来源的 CORS、POST、Content-Type 及可选的 Authorization 请求头。连接配置保留在本页内存，换地址时需重新输入密钥。请仅使用可信端点，避免在 URL 或指令中写入密钥。
-
-**OpenAI 兼容接口**填写完整的 Chat Completions 地址、模型 ID、可选 API Key。使用非流式 JSON，模型输出应为下列对象的字符串。响应不能包含额外的控制指令。网关只做规划，后续执行无需持续联网。
-
-```json
-{"skill":"pick_place","target":"a","destination":"b"}
-```
-
-**本地网关**适用于不允许跨域的接口，也可避免在浏览器中输入长期密钥。完整包含已构建的 HTML 和仅依赖 Node.js 的回环服务。在独立终端设置 EL_CHAT_URL 为真实完整上游地址，并通过本机环境提供 EL_API_KEY。以下是 Bash 示例。
-
-```bash
-export EL_CHAT_URL="http://127.0.0.1:11434/v1/chat/completions"
-node gateway.mjs
-```
-
-浏览器打开 http://127.0.0.1:8787/ ，选择 OpenAI 兼容，地址填 http://127.0.0.1:8787/v1/chat/completions ，模型名填上游已部署的模型，密钥留空。网关只使用服务端环境变量，拒绝跨站调用、非本机 Host 和重定向。可用 PORT 修改端口。未提供上游地址时本地页面仍可离线运行，规划转发返回 HTTP 503。
-
-**自定义 HTTP JSON**使用 POST，发送 v1 观测。物体来自初始布局，xyz_m 是中心位置，size_m 是长宽高，单位为米。不会发送 URDF、网格或录像。示例请求如下。
-
-```json
-{
-  "version":"1.0","type":"observation","observation_id":"obs_123",
-  "instruction":"把橙色方块放进灰色托盘","frame":"world_z_up","skills":["pick_place"],
-  "objects":[
-    {"id":"a","name":"橙色方块","role":"target","xyz_m":[0.048,-0.189,0.0585],"size_m":[0.117,0.117,0.117]},
-    {"id":"b","name":"灰色托盘","role":"destination","xyz_m":[0.387,-0.03,0.024],"size_m":[0.312,0.267,0.048]}
-  ]
-}
-```
-
-```json
-{"observation_id":"obs_123","goal":{"skill":"pick_place","target":"a","destination":"b"}}
-```
-
-在界面上指定技能、目标、托盘的响应字段路径，默认使用 goal.skill、goal.target、goal.destination。仅映射这三个字段。若返回 observation_id，则必须与请求匹配。超时 30 秒，关闭对话框或修改指令会废弃旧响应。服务不可用或返回不合规内容时不执行。无自动重试或静默切换模型。协议事件和运行结果保留在本地报告，未主动上传。
-
-## 4　执行与边界
-
-| 层 | 实现 |
-|---|---|
-| System 2 | 手动选择、离线指令和外部规划统一为 pick_place，使用稳定物体 ID |
-| System 1 | 读取场景真值，检查开度、基座、托盘中心以及整条轨迹的采样可达性，按距离选择可用执行组。接近早期发生位置扰动可保持执行组并重新求解 |
-| System 0 | URDF 使用阻尼最小二乘逆解，每 20 ms 采样，检查关节范围和轨迹速度，插值后由 MuJoCo 关节位置伺服和双指位置伺服执行。内置三种模型沿用简化解析臂身及独立笛卡尔指垫 |
-| 物理与判定 | MuJoCo WASM 以 2 ms 仿真步长计算接触、摩擦、重力与释放。须检测双指接触，抬升超过 80 mm，释放后处于托盘内且速度和高度连续稳定至少一秒 |
-
-通用单链读取选中执行链子连杆的质量、质心、旋转后的惯量张量和球、盒、圆柱碰撞体。未提供惯性数据的活动连杆按 0.12 kg 和示例惯量补足。使用重力补偿与标准指垫。通用路径不计算网格碰撞、支链动力学和完整自碰撞。导出的 protocol.binding.urdf_chain 按连杆记录使用的值和未参与的网格数。采样求解可达不保证抓取成功。实验报告 metrics 以 20 Hz 记录，joint_setpoint 是 URDF 臂链目标，joint_feedback 还包含两指读数，单位见 protocol.binding.units。内置臂的关节值为示意逆解。
-
-π₀.₅ 和 LingBot-VLA 预留在 src/policies.js。适配层接受由上游提供的相机帧、具名关节与指令，提供 describe、infer、cancel、reset。自定义 el.policy/1 约定上游完成原生预处理和反归一化，返回绝对 SI 动作。仅在模拟报文中验证，尚未连接原生推理服务、权重或仿真执行器。
-
-## 5　开发与测试
-
-Node.js 22.12+ 和 Python 3.10+，在源码目录执行 `npm ci`、`npm run build`、`npm test`。浏览器测试默认使用 /usr/bin/chromium，可设置 CHROMIUM 覆盖。测试会执行本地回环服务及 Chromium，截图输出至 /tmp。外接模型测试使用本地模拟服务器，无需真实 API Key。
-
-- physics-test.mjs 对五种物品分别测试标准和低摩擦。
-- protocol-test.mjs 测试离线歧义、网关、接口映射和非法响应。policy-test.mjs 验证两种策略模拟报文。
-- test.mjs 覆盖原有机器人、关节试动、网格、场景、项目存取与控制操作。
-- e2e.mjs 覆盖两份外部 URDF、扰动、物理滑落、开度不足、项目恢复、HTTP 请求、非法目标拒绝和有效规划后的仿真验收。
-
-依赖 Three.js、Lucide 和 @mujoco/mujoco 4.1.0。离线 HTML 末尾附第三方声明及 Apache 2.0 许可。
+RUA SIM is a simulator. A successful run does not establish that the same motion is safe on physical hardware.

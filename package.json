@@ -1,21 +1,25 @@
 {
   "name": "rua-sim",
   "version": "4.0.0",
-  "description": "",
-  "directories": {
-    "doc": "docs"
-  },
+  "description": "Robot pick-and-place simulation with MuJoCo, Three.js and Tauri",
   "scripts": {
-    "build": "node build.mjs",
-    "test": "node physics-test.mjs && node protocol-test.mjs && node policy-test.mjs && node g2-test.mjs && node test.mjs && node e2e.mjs && node g2-ui.mjs",
-    "test:physics": "node physics-test.mjs",
-    "start": "node gateway.mjs",
-    "test:g2": "node g2-test.mjs",
-    "test:llm": "node g2-llm.mjs",
-    "test:deepseek": "node deepseek-g2.mjs"
+    "build": "node scripts/build.mjs",
+    "test": "node tests/unit/physics-test.mjs && node tests/unit/protocol-test.mjs && node tests/unit/policy-test.mjs && node tests/unit/g2-test.mjs && node tests/ui/workbench.mjs && node tests/ui/e2e.mjs && node tests/ui/g2.mjs && npm run test:loop",
+    "test:loop": "node tests/unit/loop-test.mjs && node tests/unit/motion-test.mjs && node tests/ui/loop.mjs",
+    "test:vision": "node tests/ui/vision.mjs",
+    "test:loop:live": "node tests/live/loop-live.mjs",
+    "test:physics": "node tests/unit/physics-test.mjs",
+    "start": "node server/gateway.mjs",
+    "test:g2": "node tests/unit/g2-test.mjs",
+    "test:llm": "node tests/live/g2-llm.mjs",
+    "test:deepseek": "node tests/live/deepseek-g2.mjs",
+    "tauri": "tauri",
+    "build:desktop": "node scripts/build.mjs --desktop",
+    "desktop:dev": "tauri dev",
+    "desktop:build": "tauri build",
+    "test:desktop": "node tests/unit/connection-test.mjs && node tests/ui/desktop.mjs",
+    "field:export": "node tools/field/export.mjs"
   },
-  "keywords": [],
-  "author": "",
   "type": "module",
   "dependencies": {
     "@mujoco/mujoco": "^4.1.0",
@@ -26,6 +30,7 @@
   },
   "private": true,
   "devDependencies": {
+    "@tauri-apps/cli": "2.13.1",
     "prettier": "^3.10.2"
   }
 }

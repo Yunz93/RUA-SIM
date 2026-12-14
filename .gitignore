@@ -16,8 +16,40 @@ __pycache__/
 Thumbs.db
 .vscode/
 .idea/
-# Local runs and archives
-/G2-LLM-*/
-/field/run-*/
-/field/single-test/
+# Build products and recordings
+/dist/
+/artifacts/
+/src-tauri/target/
+/src-tauri/gen/
+/assets/g2/manifest.json
+/assets/g2/model.json
+/tools/field/g2.json
 *.zip
+*.dmg
+*.AppImage
+*.deb
+*.exe
+*.p12
+*.pfx
+*.mobileprovision
+
+# Experiment data, local feedback and exports
+/G2-LLM-*/
+/G2-DeepSeek-*/
+/tools/field/run-*/
+/tools/field/single-test/
+/tools/field/rua-results/
+/tools/field/review.png
+**/events.jsonl
+**/telemetry.jsonl
+**/proposals.jsonl
+**/gdk.jsonl
+**/frame-*.png
+**/exchange.json
+**/calibration.json
+**/experiment.json
+**/*-report.json
+**/*-project.json
+/RUA-SIM.html
+/RUA-SIM-G2.xml
+/SHA256SUMS

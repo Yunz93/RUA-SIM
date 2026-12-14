@@ -2,26 +2,26 @@
 <body>
 <header>
 <div class="brand"><svg viewBox="0 0 40 40" width="34" height="34"><path fill="#d66b26" d="m20 1 17 9.5L20 20l-7-4L23 10.5l-3-1.8-10 5.6-7-4Z"/><path fill="#282a25" d="m3 13.5 15.5 8.7V39L3 30.3Z"/><path fill="#60625a" d="M21.5 22.2 37 13.5v8l-8.3 4.6v3L37 24.5v5.8L21.5 39Z"/></svg>RUA SIM</div>
-<div class="project"><button data-action="scenes" id="project"></button></div>
-<div class="playbar"><button class="primary" id="play" data-action="play"></button><button data-action="step" title="单步至下一阶段" data-icon="step"></button><button data-action="reset" title="重置仿真" data-icon="reset"></button><i></i><button data-action="speed" id="speed"></button></div>
+<button id="toggleTree" aria-controls="left" data-icon="sidebar"></button><div class="project"><button data-action="scenes" id="project"></button></div>
+<div class="playbar"><button class="primary" id="play" data-action="play"></button><button id="terminate" data-action="terminate" title="终止闭环任务" hidden>终止</button><button data-action="step" title="单步至下一阶段" data-icon="step"></button><button data-action="reset" title="重置仿真" data-icon="reset"></button><i></i><div class="rate"><select id="speed" aria-label="播放倍率" title="播放倍率"><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="1.5">1.5×</option><option value="2">2×</option></select><span data-icon="down"></span></div></div>
 <div class="tools"><button title="保存项目" data-icon="save" data-action="save"></button><button title="打开项目" data-icon="folder" data-action="load"></button><i></i><button title="使用帮助" data-icon="help" data-action="help"></button><button title="设置" data-icon="settings" data-action="settings"></button></div>
 </header>
 <main>
 <nav id="rail"></nav>
-<aside id="left">
+<aside id="left" aria-label="场景树和资产库">
 <div class="heading">场景树<button data-action="add" data-icon="plus" title="添加物体"></button></div><div id="tree"></div>
 <section class="assets"><div class="heading">资产库<button data-action="add">全部 <span data-icon="right"></span></button></div><div id="tiles"></div></section>
 </aside>
 <div class="center">
 <div id="stage">
 <div id="canvas"></div>
-<div class="hud top"><button id="view" data-action="view"></button><div class="strip"><button data-action="select" data-icon="pointer" title="选择"></button><button data-action="move" data-icon="move" title="移动物体"></button><i></i><button id="collisionView" data-action="collision" title="显示 URDF 碰撞体" aria-pressed="false" data-icon="boxes"></button><button data-action="grid" data-icon="grid" title="显示网格"></button><button data-action="path" data-icon="path" title="显示规划路径"></button><button data-action="fit" data-icon="focus" title="恢复视角"></button><button data-action="expand" data-icon="expand" title="展开视口"></button></div></div>
-<div class="hud bottom"><svg id="axes" viewBox="0 0 80 80"></svg><div class="strip"><button data-action="zoomOut" title="缩小" data-icon="minus"></button><button id="zoom" data-action="fit"></button><button data-action="zoomIn" title="放大" data-icon="plus"></button></div></div>
-<button data-action="physics" id="meter" title="设置摩擦系数与目标质量"></button><div id="message" role="status"></div>
+<div class="hud top"><div class="cameraPicker"><span data-icon="box"></span><select id="view" aria-label="相机视角" title="切换相机视角"></select><span data-icon="down"></span></div><div class="strip"><button data-action="select" data-icon="pointer" title="选择"></button><button data-action="move" data-icon="move" title="移动物体"></button><i></i><button id="collisionView" data-action="collision" title="显示 URDF 碰撞体" aria-pressed="false" data-icon="boxes"></button><button data-action="grid" data-icon="grid" title="显示网格"></button><button data-action="path" data-icon="path" title="显示规划路径"></button><button data-action="fit" data-icon="focus" title="恢复视角"></button><button data-action="expand" data-icon="expand" title="展开视口"></button></div></div>
+<div class="hud bottom"><svg id="axes" viewBox="0 0 80 80"></svg><button data-action="physics" id="meter" title="设置摩擦系数与目标质量"></button><div class="strip"><button data-action="zoomOut" title="缩小" data-icon="minus"></button><button id="zoom" data-action="fit"></button><button data-action="zoomIn" title="放大" data-icon="plus"></button></div></div>
+<div id="message" role="status"></div>
 </div>
-<section id="console"><div class="tabrow"><div id="tabs"></div><div class="tools"><button title="导出记录" data-action="export" data-icon="download"></button><button title="折叠面板" data-action="fold" data-icon="down"></button></div></div><div id="logs"></div></section>
+<section id="console"><div class="tabrow"><div id="tabs"></div><div class="tools"><button title="导出记录" data-action="export" data-icon="download"></button><button aria-controls="logs" aria-expanded="true" title="折叠面板" data-action="fold" data-icon="down"></button></div></div><div id="logs"></div></section>
 </div>
 <aside id="right"><div id="rightTabs" class="tabrow"></div><div id="panel"></div></aside>
 </main>
-<footer><span id="status"></span><i></i><span id="runtime"></span><div style="flex:1"></div><span data-icon="cpu">本地运行</span><i></i><span>MuJoCo · 2 ms</span><i></i><span id="footRobot"></span></footer>
-<dialog id="inspector"></dialog><dialog id="modal"></dialog><input hidden id="reader" type="file" accept="application/json,.json"><script type="application/octet-stream" id="mujoco">/*wasm*/</script><script>/*script*/</script></body></html>
+<footer><span id="status"></span><i></i><span id="runtime" data-icon="clock"><time></time></span><span class="local" data-icon="cpu">本地运行</span><i></i><span>MuJoCo · 2 ms</span><i></i><span id="footRobot"></span></footer>
+<dialog id="helpPage" aria-labelledby="helpTitle"></dialog><dialog id="inspector"></dialog><dialog id="modal"></dialog><input hidden id="reader" type="file" accept="application/json,.json"><script type="application/octet-stream" id="mujoco">/*wasm*/</script><script>/*script*/</script></body></html>

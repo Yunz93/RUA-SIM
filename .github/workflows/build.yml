@@ -1,0 +1,80 @@
+name: RUA SIM builds
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  web:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: npm ci
+      - run: npm run build:desktop
+      - run: npm exec -- playwright-core install --with-deps chromium
+      - run: |
+          export CHROMIUM="$(node -p "require('playwright-core').chromium.executablePath()")"
+          npm test
+          npm run test:desktop
+          npm run test:vision
+      - run: node scripts/collect.mjs web
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RUA-SIM-web
+          path: artifacts/release/web/
+          if-no-files-found: error
+
+  desktop:
+    needs: web
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            bundles: dmg
+          - os: macos-latest
+            target: x86_64-apple-darwin
+            bundles: dmg
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            bundles: nsis
+          - os: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+            bundles: deb,appimage
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libssl-dev libwayland-dev libdbus-1-dev
+      - run: rustup toolchain install stable --profile minimal --target ${{ matrix.target }}
+      - run: rustup default stable
+      - run: npm ci
+      - run: npm run desktop:build -- --target ${{ matrix.target }} --bundles ${{ matrix.bundles }} --ci -- --locked
+      - run: cargo test --locked --release --manifest-path src-tauri/Cargo.toml
+      - run: node scripts/collect.mjs ${{ matrix.target }} ${{ matrix.bundles }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RUA-SIM-${{ matrix.target }}
+          path: artifacts/release/${{ matrix.target }}/
+          if-no-files-found: error
