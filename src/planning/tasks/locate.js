@@ -2,8 +2,14 @@ import { measureCube } from "./cube.js";
 export const vector = (v) =>
   Array.isArray(v) && v.length === 3 && v.every(Number.isFinite);
 export function resolveLandmarks(frame, entries, previous = {}) {
+  // Echoing the observation's {name: [x,y,z]} map is equivalent to
+  // an array of named positions. Apply exactly the same checks below.
+  if (entries && typeof entries === "object" && !Array.isArray(entries))
+    entries = Object.entries(entries).map(([name, xyz_m]) => ({ name, xyz_m }));
   if (!Array.isArray(entries) || entries.length > 32)
-    throw Error("请提供最多 32 个地标");
+    throw Error(
+      "landmarks 应为最多 32 个 {name,xyz_m} 或 {name,px} 元素的数组",
+    );
   const refs = { ...previous };
   for (const item of entries) {
     const {

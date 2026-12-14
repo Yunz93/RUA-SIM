@@ -9,6 +9,7 @@
     "test:loop": "node tests/unit/layers-test.mjs && node tests/unit/loop-test.mjs && node tests/unit/motion-test.mjs && node tests/ui/loop.mjs && node tests/ui/tasks.mjs",
     "test:vision:native": "node tests/ui/vision.mjs --native",
     "test:vision": "node tests/ui/vision.mjs",
+    "test:flash:live": "node tests/live/flash-benchmark.mjs",
     "test:loop:live": "node tests/live/loop-live.mjs",
     "test:physics": "node tests/unit/physics-test.mjs",
     "start": "node server/gateway.mjs",

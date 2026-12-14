@@ -38,6 +38,26 @@ System 1 accepts one segment at a time. The planner can set `allow_slowdown: tru
 
 The [offline demo](src/simulation/offline-motion.js) owns the fixed pick sequence. [Local scoring](src/simulation/scoring.js) can audit the final scene independently. Keep both out of visual observations. The [policy adapters](src/planning/policies.js) provide protocol previews only. Run `node tests/unit/layers-test.mjs` to exercise the three layers without a browser or an API key.
 
+System 2 receives recent completed motions with measured duration, contact time and the resulting pose. Only truth mode includes initial object positions and support heights. The shared IK samples describe robot kinematics. Each sample passes a continuous approach and descent check for both arms in the standard posture. A sample provides no occupancy or collision guarantee.
+
+## Live Flash benchmark
+
+Run `npm run build:desktop`, set `CHROMIUM` and supply `EL_API_KEY` through the process environment. This test sends scene observations and, in the visual modes, camera frames to the official DeepSeek API. It incurs charges for up to 24 requests per case. Start with one or two cases.
+
+```sh
+npm run test:flash:live -- scan pick
+```
+
+| Cases | Mode | Evidence |
+| --- | --- | --- |
+| `scan`, `orange`, `missing` | RGB | Head movement, reported colors and count, tray placement or safe refusal |
+| `blue` | RGB-D | Tray placement and untouched orange block |
+| `wait`, `dock` | Truth | Simulation time, head angle and base posture sequence |
+| `pick`, `bench` | Truth | Contact and final placement on G2 and the fixed arm |
+| `hold`, `clear`, `shift`, `swap` | Truth | Sustained lift, 6 cm translation, 10 cm translation at the tray rim and a two-object swap |
+
+The runner uses the bundled workbench with 2× playback and up to three concurrent cases. The browser handles planning and simulation. A Node relay adds credentials only for the fixed official endpoint. Review the per-case JSON under `artifacts/live/` or set `EL_OUT`. Compare builds using the recorded SHA-256. Wall time includes rendering and local contention. API time measures the upstream request through the complete response. Simulation time follows the physics clock. Position checks use the exported run, independent of the model's completion claim.
+
 ## Extending the workbench
 
 - Define fixed arms in [the catalog](src/robots/catalog.js). The renderer and controller share the same geometry and camera definition. For a new mechanism, register a driver in [controller.js](src/robots/controller.js) and provide its physics and view implementations. Keep device-specific joint names in the profile or driver. A fixed-base run binds one arm. G2 can change arms after parking and select a new posture after returning home.

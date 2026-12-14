@@ -163,7 +163,8 @@ try {
               assert.equal(value[1].image_url.url, jpeg);
             assert.equal(
               !!req.thinking,
-              mode === "deepseek" && Array.isArray(value),
+              mode === "deepseek" &&
+                (Array.isArray(value) || wire.type === "task_observation"),
             );
             response = {
               choices: [
@@ -203,6 +204,7 @@ try {
             landmarks: estimates,
             assistance: { depth_mm: [[100]] },
             objects: items,
+            initial_xyz_m: { a: [0.1, 0.2, 0.03] },
             goal,
             friction: 1,
             selected_goal: goal,
@@ -218,7 +220,9 @@ try {
         if (perception === "truth") {
           assert.equal(wire.type, "task_observation");
           assert.deepEqual(wire.objects, items);
+          assert.deepEqual(wire.initial_xyz_m, { a: [0.1, 0.2, 0.03] });
         } else {
+          assert.equal(wire.initial_xyz_m, undefined);
           assert.equal(wire.robot.camera, head ? "head" : "fixed");
           assert.equal(!!wire.assistance, perception === "assisted");
           assert.doesNotMatch(

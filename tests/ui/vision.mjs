@@ -100,17 +100,33 @@ await p.route("https://fixture.invalid/**", async (route) => {
   assert.ok(!("thinking" in req) && !("reasoning_effort" in req));
   assert.ok(!("missing" in data));
   if (data.rejection) assert.equal(data.stage, "blocked");
-  if (data.last_path) {
+  if (data.recent_motion?.length) {
     assert.ok(data.recent_motion.length <= 5);
-    assert.deepEqual(Object.keys(data.recent_motion.at(-1)).sort(), [
-      "action",
-      "arm",
-      "both_pads_ms",
-      "contacts",
-      "gap_mm",
-      "sim_ms",
-      "tcp_xyz_m",
-    ]);
+    const latest = data.recent_motion.at(-1);
+    assert.ok(latest.duration_ms > 0);
+    assert.deepEqual(
+      Object.keys(latest).sort(),
+      latest.action === "move_head"
+        ? [
+            "action",
+            "both_pads_ms",
+            "contacts",
+            "duration_ms",
+            "pan_deg",
+            "sim_ms",
+            "tilt_deg",
+          ]
+        : [
+            "action",
+            "arm",
+            "both_pads_ms",
+            "contacts",
+            "duration_ms",
+            "gap_mm",
+            "sim_ms",
+            "tcp_xyz_m",
+          ],
+    );
   }
   assert.doesNotMatch(
     txt.text,

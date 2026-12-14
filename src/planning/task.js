@@ -48,6 +48,7 @@ export function taskObservation(config, data) {
     return {
       ...observation,
       objects: data.objects,
+      initial_xyz_m: data.initial_xyz_m,
       friction: data.robot.friction,
     };
   return {
@@ -70,27 +71,30 @@ export function taskObservation(config, data) {
 function guide({ robot, perception }) {
   const has = (a) => robot.actions.includes(a);
   return [
-    "你控制仿真机器人。按原始 instruction 自主定义完成标准、拆解和执行任务。每轮只返回一个 JSON 动作对象，action 取 robot.actions。可附 plan、criteria 字符串记录后续步骤和可观测验收条件，勿输出思维过程。动作执行后会收到新观测。根据实际反馈决定继续、调整或重试，不能把已发命令当成已完成。坐标为米，Z 向上，桌面 z=0。observe 获取新观测。",
+    '你控制仿真机器人。按原始 instruction 自主定义完成标准、拆解和执行任务。每轮只返回一个扁平 JSON，如 {"action":"observe"}，action 是 robot.actions 中的字符串，勿嵌套。可附 plan、criteria 字符串记录后续步骤和可观测验收条件，勿输出思维过程。动作执行后会收到新观测。根据实际反馈决定继续、调整或重试，不能把已发命令当成已完成。坐标为米，Z 向上，桌面 z=0。每轮已提供最新观测，observe 不推进时间。recent_motion 记录已执行的动作及实测结果，duration_ms 是该段实际时长。明确要求的静止时长使用完整 wait，移动和推理时间不能计入。已满足的步骤不要重复。',
     perception === "truth"
-      ? "objects 给出物体中心与尺寸，id 可直接作为 ref。"
+      ? "objects 给出最新中心与尺寸，id 可直接作为 ref。size_m 是外尺寸，support_z_m 是内底高度，wall_thickness_m 是四周侧壁厚度。移动前用目标中心±半尺寸检查整个物体的占地、支撑和障碍，勿仅检查中心。若精确目标与障碍相交且无法满足指令，说明冲突并 ask_user，勿擅改落点或反复尝试。已提供完整场景，转头不增加信息。"
       : "根据当前相机图像、标定和传感器自主识别。任一动作可附 landmarks 数组，元素为 {name,px:[u,v],surface_m,offset_m}，像素原点左上，surface_m 为像素所在表面估计的世界高度，offset_m 为可选三维偏移。" +
         (perception === "assisted" ? "可省略 surface_m 直接采样深度。" : "") +
         '可选 measure:"cube" 测量桌面正方体中心，此时 px 指向物体且无需 surface_m。也可用 {name,xyz_m:[x,y,z]}。同轮即可按名称引用，后续同名覆盖，坐标不会跟随物体更新。',
     perception === "truth" &&
-      "可附 landmarks:[{name,xyz_m:[x,y,z]}] 保存任意固定参考点。物体 id 始终指向最新中心，引用原位请另取名称。",
-    has("move_head") && "move_head 用绝对 pan_deg、tilt_deg，正倾角向下。",
-    "move_tcp 或 retry 指定 arm 和 points 数组。每个点用 xyz_m:[x,y,z] 或 ref，附可选 offset_m:[dx,dy,dz]、arc_m、width_mm，必须指定 duration_s 或运动均速 speed_m_s 二选一。ref 可用 home、current、previous(默认上一点)、自定义地标。位置指夹爪中心。宽度保持到下次改变。静止点须用时长。recent_motion 中 both_pads_ms 是该段双指同时接触的累计采样时长，接触传感器采样间隔 10 毫秒。对时长无硬性要求时，可在 move_tcp、retry、set_gripper 顶层设 allow_slowdown:true，允许本地仅对超速段延长时间，实际调整见 last_path.timings。否则严格按指定时长校验。拒绝后参考 rejection.detail 修改路径。set_gripper 指定 width_mm、duration_s。wait 指定 duration_s，按仿真时间保持当前命令。",
+      "可附 landmarks:[{name,xyz_m:[x,y,z]}] 保存任意固定参考点。物体 id 始终指向最新中心。initial_xyz_m 是初始中心，按原位计算相对位移，勿重复累加。",
+    has("move_head") &&
+      "move_head 用绝对 pan_deg、tilt_deg，正倾角向下，时长自动计算。",
+    "move_tcp 或 retry 指定 arm 和 points 数组。每个点用 xyz_m:[x,y,z] 或 ref，附可选 offset_m:[dx,dy,dz]、arc_m、width_mm，逐点指定 duration_s 或 speed_m_s 二选一。也可只在动作顶层给统一均速或均分的总时长。ref 可用 home、current、previous(默认上一点)、自定义地标。位置指夹爪中心。将连续运动合并到一个 points，开闭夹爪也可作为独立路径点，直到需要新反馈再分轮。width_mm 是开度指令并持续生效，gap_mm 是实测指垫最小间距，可能小于指令值。闭合前确认夹持位置与物体高度重合。contacts 为接触指垫数，搬运中注意核实双指接触。若已下压但 tcp_xyz_m 高于 commanded_xyz_m，可能已接触支撑面，避免反复下压。静止点须用时长。recent_motion 中 both_pads_ms 是该段双指同时接触的累计采样时长，接触传感器采样间隔 10 毫秒。对时长无硬性要求时，建议在 move_tcp、retry、set_gripper 顶层设 allow_slowdown:true，允许本地仅对超速段延长时间，实际调整见 last_path.timings。否则严格按指定时长校验。拒绝后参考 rejection.detail 修改路径。set_gripper 指定 width_mm、duration_s。wait 指定 duration_s，按仿真时间保持当前命令。",
     robot.arms.length > 1 &&
       !has("park_arm") &&
       "首段选定手臂后，本轮运行保持同一手臂。",
+    robot.shared_ik &&
+      "robot.shared_ik 为标准姿态下各臂都能逆解的采样点，可组合任一 xy_m 和 z_m。仅表示运动学可达，非空位保证。跨臂搬运可自行选择双方可达的空位中转。注意物体间距，保存需要记住的原位。多步骤任务可用 plan 记下分工、落点与进度，注意剩余轮数。",
     has("park_arm") &&
-      "切换手臂前先 park_arm 松爪收臂，再指定另一 arm。单次仅驱动一臂。",
+      "base=home 或 parked=true 时可直接选任一 arm，measured_arm 只标识传感器来源。其余情况下切换手臂前先 park_arm 松爪收臂。单次仅驱动一臂。",
     has("move_base") &&
       "底盘只支持 move_base 指定 destination 为 dock 或 home，退回前会先松爪收臂。首次操作臂自动停靠。可指定 dock_s。" +
         (has("set_posture")
           ? "底盘在 home 时可用 set_posture 指定 posture 并停靠，或在首次操作臂时指定 posture。"
           : ""),
-    "finish 必须附 answer 或 reason 报告观测结果或完成证据，随后自动松爪回初始位姿。对落点要求可在运动前附 checks 数组，每项 {object,xyz_m:[x,y,z],tolerance_m}，object 为初始物体中心地标名或真值模式的 id，回位后本地独立核对。仅观察也可直接回答。需人工协助用 ask_user，无法完成用 stop，均附 reason。",
+    "finish 必须附 answer 或 reason 报告观测结果或完成证据，随后自动松爪回初始位姿。按指令检查实际位置、时长和接触记录。对落点要求可在运动前附 checks 数组，每项 {object,xyz_m:[x,y,z],tolerance_m}，object 为初始物体中心地标名或真值模式的 id，回位后本地独立核对。仅观察也可直接回答。需人工协助用 ask_user，无法完成用 stop，均附 reason。",
   ]
     .filter(Boolean)
     .join("\n");

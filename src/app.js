@@ -3,7 +3,7 @@ import { openHelp } from "./ui/help.js";
 import { perceptions } from "./planning/perception.js";
 import { Mission } from "./planning/mission.js";
 import { MotionExecutor, atHome } from "./simulation/executor.js";
-import { createPlant } from "./simulation/plant.js";
+import { createPlant, traySurface } from "./simulation/plant.js";
 import { wantsExchange, localPair } from "./planning/tasks/exchange.js";
 import {
   exchangeState,
@@ -337,6 +337,7 @@ function object(type, x, z, id) {
     kind,
     color,
     name: names[color] + n,
+    ...(kind === "tray" ? traySurface : {}),
     x,
     z,
     y: 0,
@@ -2247,6 +2248,9 @@ async function taskTurn(stage, signal, trace, previous_request_error) {
   } else {
     feedback.robot = { ...robot, friction };
     data.objects = liveObservation(objects, true);
+    data.initial_xyz_m = Object.fromEntries(
+      owner.initial.map((o) => [o.id, o.xyz_m]),
+    );
     event("observation", {
       stage,
       round: loop.round,

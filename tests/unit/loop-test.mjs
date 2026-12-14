@@ -11,6 +11,7 @@ import {
   validateGoal,
 } from "../../src/planning/planner.js";
 
+import { traySurface } from "../../src/simulation/plant.js";
 import { taskDecision } from "../../src/planning/actions.js";
 const validateDecision = (raw) =>
   taskDecision(raw, { robot: { actions: ["move_tcp", "finish", "retry"] } });
@@ -60,6 +61,20 @@ const [obj] = liveObservation([
   { x0: 2, x: 1, z: 1, y: 0.2, h: 0.2, w: 1, d: 1 },
 ]);
 assert.deepEqual(obj.xyz_m, [0.3, -0.3, 0.09]);
+const tray = {
+  kind: "tray",
+  ...traySurface,
+  x: 0,
+  y: 0,
+  z: -0.83,
+  w: 1.04,
+  h: 0.16,
+  d: 0.89,
+};
+const [surface] = liveObservation([tray], true);
+assert.equal(surface.wall_thickness_m, 0.0162);
+assert.equal(surface.support_z_m, 0.0177);
+assert.equal(liveObservation([tray])[0].wall_thickness_m, undefined);
 assert.throws(() => validateGoal({}, []), /未找到明确/);
 for (const [stage, contacts, friction, expected] of [
   ["aligned", 0, 0.02, "grip_firm"],
@@ -122,6 +137,32 @@ assert.deepEqual(visionOptions(flash.url, flash.model, "fast"), {
 mock.timers.enable({ apis: ["setTimeout"] });
 const originalFetch = globalThis.fetch;
 try {
+  // Real Flash may send 200 headers first, then need over 30 seconds to
+  // complete a follow-up. Other providers retain their own transport policy.
+  for (const [round, expected, timeout] of [
+    [1, "disabled", 30000],
+    [2, "enabled", 90000],
+  ]) {
+    let wire;
+    const messages = [];
+    globalThis.fetch = async (_, options) => {
+      wire = JSON.parse(options.body);
+      return Response.json({
+        choices: [
+          { message: { content: JSON.stringify({ action: "observe" }) } },
+        ],
+      });
+    };
+    await decideTask(
+      { ...flash, perception: "truth" },
+      { round, stage: "start", robot: { arms: [], postures: [] } },
+      undefined,
+      undefined,
+      (m) => messages.push(m),
+    );
+    assert.equal(wire.thinking.type, expected);
+    assert.equal(messages[0].timeout_ms, timeout);
+  }
   for (const perception of ["vision", "assisted"]) {
     const controller = new AbortController();
     const messages = [];

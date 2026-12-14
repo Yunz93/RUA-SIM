@@ -4,6 +4,13 @@ import { dt, validateSetpoint } from "./servo.js";
 const M = 0.3;
 const vec = (...v) => v.map((x) => x * M).join(" ");
 const padRadius = 0.03;
+const trayFloor = 0.059;
+const trayWall = 0.054;
+// Derive the planner's support and rim dimensions from the collision model.
+export const traySurface = Object.freeze({
+  support_z_m: +(trayFloor * M).toFixed(5),
+  wall_thickness_m: +(trayWall * M).toFixed(5),
+});
 export async function loadPhysics() {
   const options = {};
   if (typeof document !== "undefined") {
@@ -20,23 +27,23 @@ function staticBox(x, y, z, w, h, d) {
   return `<geom type="box" pos="${vec(x, y, z)}" size="${vec(w / 2, h / 2, d / 2)}"/>`;
 }
 function tray(o) {
-  let xml = staticBox(o.x, 0.0295, o.z, o.w, 0.059, o.d);
+  let xml = staticBox(o.x, trayFloor / 2, o.z, o.w, trayFloor, o.d);
   for (const sign of [-1, 1]) {
     xml += staticBox(
-      o.x + (sign * (o.w - 0.054)) / 2,
+      o.x + (sign * (o.w - trayWall)) / 2,
       0.08,
       o.z,
-      0.054,
+      trayWall,
       0.157,
       o.d,
     );
     xml += staticBox(
       o.x,
       0.08,
-      o.z + (sign * (o.d - 0.054)) / 2,
+      o.z + (sign * (o.d - trayWall)) / 2,
       o.w,
       0.157,
-      0.054,
+      trayWall,
     );
   }
   return xml;

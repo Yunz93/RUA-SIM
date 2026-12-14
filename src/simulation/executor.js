@@ -1,6 +1,6 @@
 // System 1. Compile one bounded intent at a time. Only accepted plans own
 // the plant. Neither the planner nor rendering supplies per-tick commands.
-import { returnPath, measuredTCP } from "./motion.js";
+import { returnPath } from "./motion.js";
 import { PathError, dt } from "./servo.js";
 
 export function atHome(error) {
@@ -69,9 +69,15 @@ export class MotionExecutor {
     if (robot.can_dock) {
       sensors.base = this.docked ? "dock" : "home";
       // The IK target is expressed for the docked torso, never at the parked base.
-      if (!this.docked) delete sensors.commanded_xyz_m;
+      if (!this.docked) {
+        delete sensors.commanded_xyz_m;
+        // Looking around at home does not bind the next motion to the
+        // driver’s default arm. Keep the actual joint readings identifiable.
+        if (sensors.arm) sensors.measured_arm = sensors.arm;
+        delete sensors.arm;
+      }
     }
-    sensors.parked = this.parked;
+    sensors.parked = this.parked || (robot.can_dock && !this.docked);
     return {
       robot,
       sensors,
@@ -206,7 +212,7 @@ export class MotionExecutor {
     this.parked = !!((action === "wait" || scan) && this.parked);
     this.plan = next;
     this.#contactStart = this.reading?.bothPadsMs ?? 0;
-    this.#segment = { action, home, park, scan: !!scan };
+    this.#segment = { action, home, park, scan: !!scan, start: time };
     if (!scan)
       this.last = {
         ...intent,
@@ -240,7 +246,7 @@ export class MotionExecutor {
   checkpoint() {
     if (!this.active || this.time + dt / 2 < this.plan.until)
       throw Error("尚未到达动作终点");
-    const { action, home, park, scan } = this.#segment;
+    const { action, home, park, scan, start } = this.#segment;
     this.#segment = null;
     if (scan) {
       this.rig.gaze = this.rig.gazeAt(this.time);
@@ -263,18 +269,26 @@ export class MotionExecutor {
       this.rig.gaze = { pan: 0, tilt: 0 };
       this.posture = "standard";
     }
-    if (!scan) {
-      this.recent.push({
-        action,
-        arm: this.group.id,
-        sim_ms: Math.round(this.time * 1000),
-        both_pads_ms: this.reading.bothPadsMs - this.#contactStart,
-        tcp_xyz_m: measuredTCP(this.group, this.reading),
-        gap_mm: Math.round(this.reading.width * 300),
-        contacts: this.reading.fingerContacts,
-      });
-      if (this.recent.length > 5) this.recent.shift();
-    }
+    // Record only completed segments. A head or base action has no
+    // meaningful arm target, but its measured result is part of the task.
+    const { sensors } = this.feedback();
+    this.recent.push({
+      action,
+      sim_ms: Math.round(this.time * 1000),
+      duration_ms: Math.round((this.time - start) * 1000),
+      ...(scan
+        ? { pan_deg: sensors.pan_deg, tilt_deg: sensors.tilt_deg }
+        : action === "move_base" || action === "set_posture"
+          ? { base: sensors.base, posture: sensors.posture }
+          : {
+              arm: this.group.id,
+              tcp_xyz_m: sensors.tcp_xyz_m,
+              gap_mm: sensors.gap_mm,
+            }),
+      both_pads_ms: this.reading.bothPadsMs - this.#contactStart,
+      contacts: this.reading.fingerContacts,
+    });
+    if (this.recent.length > 5) this.recent.shift();
     return { stage: scan ? "observe" : "feedback", deviation };
   }
   moveTarget(object) {

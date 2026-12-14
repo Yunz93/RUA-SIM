@@ -48,6 +48,51 @@ function describe(g) {
   };
 }
 
+// Sample the overlap of the arms' kinematic workspaces in the docked
+// frame. No scene geometry, identities, targets or task labels are used.
+// Check a continuous approach and descent from each home. Obstacles are
+// unknown here and every actual request still needs its own path check.
+function sharedColumns(arms) {
+  const homes = arms.map((g) => xyz(g.home));
+  const mid = homes[0].map(
+    (_, i) => homes.reduce((s, p) => s + p[i], 0) / homes.length,
+  );
+  const spacing = Math.min(...arms.map((g) => g.opening)) / 2;
+  const z = Array.from(
+    { length: 5 },
+    (_, i) => +(spacing + (i * (mid[2] - spacing)) / 6).toFixed(4),
+  );
+  const columns = [];
+  for (const dx of [0, -1, 1])
+    for (const dy of [0, -1, -2, 1, 2]) {
+      const x = +(mid[0] + dx * spacing).toFixed(4);
+      const y = +(mid[1] + dy * spacing).toFixed(4);
+      if (
+        arms.every((g) => {
+          try {
+            compileMotion(
+              arms,
+              {
+                arm: g.id,
+                allow_slowdown: true,
+                points: [...z]
+                  .reverse()
+                  .map((h) => ({ xyz_m: [x, y, h], speed_m_s: 0.18 })),
+              },
+              { time: 0, docked: true },
+            );
+            return true;
+          } catch (err) {
+            if (!(err instanceof PathError)) throw err;
+            return false;
+          }
+        })
+      )
+        columns.push([x, y]);
+    }
+  if (columns.length) return { xy_m: columns, z_m: z };
+}
+
 // System 1 passes a binding when the active group must remain fixed.
 // Capabilities and compilation use the same groups and camera limits.
 export function createController(type, custom = null) {
@@ -58,6 +103,7 @@ export function createController(type, custom = null) {
   const initial = driver.initial?.(standard) ?? [];
   const camera = profile.camera;
   const limits = camera.limits;
+  let shared;
   return {
     standard,
     initial,
@@ -91,7 +137,7 @@ export function createController(type, custom = null) {
     headPath(from, intent, start) {
       const to = this.scan(intent);
       if (!to) return null;
-      const span = Math.max(
+      const minimum = Math.max(
         0.3,
         ...Object.keys(to).map(
           (axis) =>
@@ -99,8 +145,21 @@ export function createController(type, custom = null) {
             driver.headSpeed(camera.joints[axis]),
         ),
       );
+      // Include servo settling in the requested total, just like the default.
+      const duration = intent.duration_s ?? minimum + 0.2;
+      if (!Number.isFinite(duration) || duration < minimum + 0.2 - 1e-9) {
+        const err = new PathError(
+          "转头时长不足，请放慢或省略 duration_s",
+          start,
+        );
+        err.detail = {
+          suggested_duration_s: Math.ceil((minimum + 0.2) * 100) / 100,
+        };
+        throw err;
+      }
+      const span = duration - 0.2;
       return {
-        duration: span + 0.2,
+        duration,
         at(time) {
           const u = Math.max(0, Math.min(1, (time - start) / span)),
             v = u * u * (3 - 2 * u);
@@ -118,6 +177,10 @@ export function createController(type, custom = null) {
         arms: arms.map(describe),
         postures: binding ? [binding.posture] : Object.keys(postures),
         can_switch_arm: !!driver.switchArm && arms.length > 1,
+        shared_ik:
+          !binding && driver.switchArm && standard.length > 1
+            ? (shared ??= sharedColumns(standard))
+            : undefined,
         can_dock: !binding && arms.some((g) => g.minDock !== undefined),
         forward_arms: !binding
           ? postures.forward?.map((g) => ({

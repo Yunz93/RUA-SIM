@@ -176,6 +176,40 @@ try {
     calls.every((o) => !o.objects && !o.assistance && !o.robot.friction),
   );
   assert.ok(!scan.events.some((e) => e.type === "path"));
+  // Flash can name the active arm while parking and describe the other
+  // arm in its plan. The plan must survive without driving an early switch.
+  const park = {
+    action: "park_arm",
+    arm: "left_arm",
+    plan: "先收回左臂，再换右臂。",
+    criteria: "确认左臂已收回，右臂可以移动。",
+  };
+  await run(
+    "收回左臂后换右臂",
+    "vision",
+    [],
+    [
+      {
+        action: "move_tcp",
+        arm: "left_arm",
+        points: [{ xyz_m: [0.279, 0.258, 0.14], duration_s: 3.8 }],
+      },
+      park,
+      {
+        action: "move_tcp",
+        arm: "right_arm",
+        points: [{ xyz_m: [-0.279, 0.258, 0.14], duration_s: 3.8 }],
+      },
+      { action: "finish", answer: "已切换至右臂" },
+    ],
+  );
+  assert.equal(calls[1].sensors.arm, "left_arm");
+  assert.equal(calls[2].recent_motion.at(-1).action, "park_arm");
+  assert.equal(calls[2].sensors.parked, true);
+  assert.equal(calls[2].plan, park.plan);
+  assert.equal(calls[2].criteria, park.criteria);
+  assert.equal(calls[3].sensors.arm, "right_arm");
+  assert.ok(calls.every((o) => !o.previous_request_error && !o.rejection));
   const base = await run(
     "静候三秒，前倾停靠后退回，再以标准姿态停靠",
     "truth",

@@ -37,6 +37,8 @@ export function liveObservation(objects, neutral = false) {
     ...(neutral
       ? {
           kind: o.kind,
+          support_z_m: o.support_z_m,
+          wall_thickness_m: o.wall_thickness_m,
           mass_kg: o.kind === "tray" ? undefined : (o.mass ?? 0.12),
         }
       : { role: o.kind === "tray" ? "destination" : "target" }),

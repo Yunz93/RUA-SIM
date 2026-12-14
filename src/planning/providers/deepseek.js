@@ -9,6 +9,11 @@ export const deepseek = {
     else openai.endpoint(url);
   },
   visionOptions,
+  taskOptions(endpoint, model, payload) {
+    // The first observation needs a prompt response. Subsequent decisions
+    // have to compare contact, pose and timing with the previous outcome.
+    return visionOptions(endpoint, model, payload.round === 1 ? "fast" : "low");
+  },
 };
 export function visionOptions(endpoint, model, effort = "low") {
   if (

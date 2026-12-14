@@ -42,14 +42,21 @@ export async function request(
   if (signal?.aborted) throw Error("请求已取消");
   const provider = providerFor(c);
   const url = plannerEndpoint(c);
-  const timeout = plannerTimeoutMs(!!image);
   const options = image
     ? (provider.visionOptions?.(
         url,
         c.model,
         payload.quick_localization ? "fast" : c.visionEffort,
       ) ?? {})
-    : {};
+    : payload.type === "task_observation"
+      ? (provider.taskOptions?.(url, c.model, payload) ?? {})
+      : {};
+  // A reasoning response can deliver HTTP headers well before the JSON.
+  // Avoid starting another paid request while Flash is still generating.
+  const timeout =
+    !image && options.thinking?.type === "enabled"
+      ? 90000
+      : plannerTimeoutMs(!!image);
   const { headers, body } = provider.build(c, system, payload, image, options);
   headers["Content-Type"] = "application/json";
   const ac = new AbortController();
@@ -71,7 +78,8 @@ export async function request(
             observation_id: payload.observation_id,
             status,
             elapsed_ms: Math.round(performance.now() - start),
-            ...(image ? { timeout_ms: timeout, headers_ms: headerMs } : {}),
+            timeout_ms: timeout,
+            headers_ms: headerMs,
             message,
           },
           c.key,
