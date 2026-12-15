@@ -1,3 +1,4 @@
+import { asText, desktopNotices, workbenchNotices } from "./notices.mjs";
 import { build } from "esbuild";
 import fs from "node:fs";
 import { execFileSync } from "node:child_process";
@@ -55,56 +56,40 @@ const code = (
   })
 ).outputFiles[0].text;
 const read = (p) => fs.readFileSync(p, "utf8");
+const version = JSON.parse(read("package.json")).version;
+const sections = workbenchNotices();
+const template = read("src/index.html").replace("/*styles*/", () =>
+  read("src/style.css"),
+);
+function render(notices) {
+  return template.replace("/*licenses*/", () =>
+    JSON.stringify({ version, sections: notices }).replaceAll("<", "\\u003c"),
+  );
+}
+const wasm = "node_modules/@mujoco/mujoco/mujoco.wasm";
 fs.writeFileSync(
   "dist/RUA-SIM.html",
-  read("src/index.html")
-    .replace("/*wasm*/", () =>
-      fs
-        .readFileSync("node_modules/@mujoco/mujoco/mujoco.wasm")
-        .toString("base64"),
-    )
-    .replace("/*styles*/", () => read("src/style.css"))
+  render(sections)
+    .replace("/*wasm*/", () => fs.readFileSync(wasm).toString("base64"))
     .replace("/*script*/", () => code.replace(/<\/script/gi, "<\\/script")),
-);
-fs.appendFileSync(
-  "dist/RUA-SIM.html",
-  "\n<!--\n" +
-    ["three", "lucide"]
-      .map((p) => read("node_modules/" + p + "/LICENSE"))
-      .join("\n") +
-    "\nMuJoCo WASM · Google DeepMind · https://github.com/google-deepmind/mujoco\n" +
-    read("licenses/APACHE-2.0.txt") +
-    "\n" +
-    read("assets/g2/NOTICE.md").replaceAll("--", "—") +
-    "\n-->",
 );
 
 if (process.argv.includes("--desktop")) {
-  // Keep executable code and WASM binary external for CSP compliance and fast startup.
-  const html = read("dist/RUA-SIM.html");
-  const wasmTag = '<script type="application/octet-stream" id="mujoco">';
-  const wasmStart = html.indexOf(wasmTag);
-  const wasmEnd = html.indexOf("</script>", wasmStart);
-  const withoutWasm =
-    wasmStart >= 0 && wasmEnd >= 0
-      ? html.slice(0, wasmStart) + html.slice(wasmEnd + 9)
-      : html;
-  const start = withoutWasm.indexOf("<script>");
-  const end = withoutWasm.indexOf("</script>", start);
-  if (start < 0 || end < 0) throw new Error("Missing workbench script");
-  fs.writeFileSync("dist/workbench.js", withoutWasm.slice(start + 8, end));
+  // Keep executable code and WASM external for the desktop CSP.
+  const desktop = { ...sections, "Rust / Tauri": desktopNotices() };
+  fs.writeFileSync("dist/THIRD_PARTY_NOTICES.txt", asText(desktop));
   fs.writeFileSync(
     "dist/index.html",
-    withoutWasm.slice(0, start) +
-      '<script src="workbench.js">' +
-      withoutWasm.slice(end),
+    render(desktop)
+      .replace(
+        '<script type="application/octet-stream" id="mujoco">/*wasm*/</script>',
+        "",
+      )
+      .replace(
+        "<script>/*script*/</script>",
+        '<script src="workbench.js"></script>',
+      ),
   );
-  fs.copyFileSync(
-    "node_modules/@mujoco/mujoco/mujoco.wasm",
-    "dist/mujoco.wasm",
-  );
-  fs.copyFileSync(
-    "assets/g2/THIRD_PARTY_NOTICES",
-    "dist/THIRD_PARTY_NOTICES.txt",
-  );
+  fs.writeFileSync("dist/workbench.js", code);
+  fs.copyFileSync(wasm, "dist/mujoco.wasm");
 }

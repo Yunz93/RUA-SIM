@@ -103,3 +103,7 @@ Start each example in the original G2 layout. Try RGB for observation and ground
 - On completion the robot releases its grip and returns home. **Model reports completion** reports the model’s assessment. **Position verified** means the simulator also checked the final positions against the model’s tolerances.
 
 RUA SIM is a simulator. Verify motions independently before using physical hardware.
+
+## License
+
+RUA SIM code and documentation are licensed under the [Apache License 2.0](LICENSE). See [NOTICE](NOTICE) for credits and [third-party notices](THIRD_PARTY_NOTICES.md) for the G2 model, libraries and use of the RUA SIM name and logo. You can also read the licenses offline in **Help → About & licenses**.

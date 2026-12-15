@@ -1,3 +1,4 @@
+import { asText, reviewNotices } from "../../scripts/notices.mjs";
 import fs from "node:fs";
 import { build } from "esbuild";
 import { join } from "node:path";
@@ -50,17 +51,11 @@ const js = (
     write: false,
   })
 ).outputFiles[0].text;
-let html = fs
+const html = fs
   .readFileSync(join(here, "review.html"), "utf8")
+  .replace("/*licenses*/", () =>
+    asText(reviewNotices()).replaceAll("&", "&amp;").replaceAll("<", "&lt;"),
+  )
   .replace("/*results*/", () => JSON.stringify(data).replaceAll("<", "\\u003c"))
   .replace("/*script*/", () => js.replace(/<\/script/gi, "<\\/script"));
-for (const file of [
-  "../../node_modules/three/LICENSE",
-  "../../assets/g2/NOTICE.md",
-  "../../licenses/APACHE-2.0.txt",
-])
-  html +=
-    "\n<!--" +
-    fs.readFileSync(join(here, file), "utf8").replaceAll("--", "—") +
-    "-->";
 fs.writeFileSync(join(dir, "review.html"), html);

@@ -91,7 +91,10 @@ const chinese = {
 
 // A second native dialog keeps the underlying form, its draft and its focus.
 export function openHelp(topic, icon) {
-  const topics = locale === "en" ? english : chinese;
+  const topics = {
+    ...(locale === "en" ? english : chinese),
+    about: [tr("关于与许可"), "info", ""],
+  };
   const page = document.getElementById("helpPage");
   if (!page.children.length) {
     page.innerHTML = `<div class="between"><h3 id="helpTitle">${tr("使用帮助")}</h3>
@@ -117,8 +120,32 @@ export function openHelp(topic, icon) {
     const article = page.querySelector("article");
     const [label, , content] = topics[id];
     article.innerHTML = `<h3 id="topicTitle">${label}</h3>${content}`;
+    if (id === "about") showLicenses(article);
     article.scrollTop = 0;
   }
   select(Object.hasOwn(topics, topic) ? topic : "start");
   page.showModal();
+}
+
+function showLicenses(article) {
+  const { version, sections } = JSON.parse(
+    document.getElementById("licenses").textContent,
+  );
+  const intro = document.createElement("p");
+  intro.textContent = `RUA SIM ${version} · Apache-2.0`;
+  article.append(intro);
+  for (const [label, text] of Object.entries(sections)) {
+    const details = document.createElement("details");
+    const summary = document.createElement("summary");
+    summary.textContent = label;
+    details.append(summary);
+    // Only lay out the long upstream texts when requested.
+    details.ontoggle = () => {
+      if (!details.open || details.querySelector("pre")) return;
+      const pre = document.createElement("pre");
+      pre.textContent = text;
+      details.append(pre);
+    };
+    article.append(details);
+  }
 }

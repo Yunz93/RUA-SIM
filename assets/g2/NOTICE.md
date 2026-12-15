@@ -1,5 +1,9 @@
 # RUA SIM · 智元 G2 模型及修改说明
 
+Copyright 2023-2026 AgiBot Inc.
+
+Modified by RUA SIM contributors in 2026. The derived files include `G2.urdf`, `meshes.json` and `visual-map.json`. The original DAE and STL files retain their upstream terms.
+
 Source: AgibotTech / genie_sim_robot_model, Apache License 2.0.
 https://github.com/AgibotTech/genie_sim_robot_model/tree/fb6de335f6a293605204a17608cf0b22b1fef6de/robots/genie/g2
 

@@ -9,8 +9,7 @@
     "frontendDist": [
       "../dist/index.html",
       "../dist/workbench.js",
-      "../dist/mujoco.wasm",
-      "../dist/THIRD_PARTY_NOTICES.txt"
+      "../dist/mujoco.wasm"
     ]
   },
   "app": {
@@ -35,6 +34,13 @@
     "active": true,
     "targets": ["app", "dmg", "nsis", "deb", "appimage"],
     "category": "Education",
+    "license": "Apache-2.0",
+    "copyright": "Copyright 2026 RUA SIM contributors",
+    "resources": {
+      "../LICENSE": "licenses/LICENSE",
+      "../NOTICE": "licenses/NOTICE",
+      "../dist/THIRD_PARTY_NOTICES.txt": "licenses/THIRD_PARTY_NOTICES.txt"
+    },
     "shortDescription": "RUA SIM offline robotics simulation workbench",
     "icon": [
       "icons/32x32.png",

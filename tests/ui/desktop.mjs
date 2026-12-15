@@ -40,7 +40,7 @@ try {
     await p.click("header [data-action=help]");
     assert.equal(await p.textContent("#topicTitle"), "运行任务");
     const topics = p.locator("#helpPage [data-topic]");
-    assert.equal(await topics.count(), 6);
+    assert.equal(await topics.count(), 7);
     for (const link of await topics.all()) {
       await link.click();
       assert.equal(
@@ -59,6 +59,23 @@ try {
           ),
       );
     }
+    const about = p.locator('#helpPage [data-topic="about"]');
+    assert.equal(await about.textContent(), "关于与许可");
+    await about.click();
+    const license = p
+      .locator("#helpPage details")
+      .filter({ hasText: /^LICENSE$/ });
+    await license.locator("summary").click();
+    await p.waitForSelector("#helpPage pre");
+    assert.equal(
+      await p.textContent("#helpPage pre"),
+      readFileSync("LICENSE", "utf8"),
+    );
+    assert.ok(
+      await p
+        .locator("#helpPage article")
+        .evaluate((el) => el.scrollWidth <= el.clientWidth + 1),
+    );
     await p.keyboard.press("Escape");
     assert.ok(await p.isHidden("#helpPage"));
   }
@@ -252,6 +269,10 @@ try {
     /\p{Script=Han}/u,
   );
   await act("help");
+  assert.equal(
+    await p.textContent("#helpPage [data-topic=about]"),
+    "About & licenses",
+  );
   for (const topic of await p.locator("#helpPage [data-topic]").all()) {
     await topic.click();
     assert.doesNotMatch(

@@ -1,0 +1,18 @@
+RUA SIM
+Copyright 2026 RUA SIM contributors
+
+This product includes software developed by the Rust Project Developers,
+the Tauri contributors, the three.js authors and the Lucide contributors.
+
+MuJoCo
+Copyright 2021 DeepMind Technologies Limited.
+Box collision code copyright 2016 Svetoslav Kolev.
+
+AgiBot Genie G2
+Copyright 2023-2026 AgiBot Inc.
+RUA SIM contributors expanded the Omnipicker Xacro into URDF, converted
+the kinematic and collision data for MuJoCo, and simplified, quantized
+and recolored the display meshes.
+
+See THIRD_PARTY_NOTICES.md in the source tree or Help > About & licenses
+in the application for component licenses, credits and changes.

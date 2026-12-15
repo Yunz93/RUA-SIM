@@ -1,6 +1,7 @@
 {
   "name": "rua-sim",
   "version": "0.3.0",
+  "license": "Apache-2.0",
   "description": "Robot pick-and-place simulation with MuJoCo, Three.js and Tauri",
   "scripts": {
     "build": "node scripts/build.mjs",
@@ -24,7 +25,7 @@
     "build:desktop": "node scripts/build.mjs --desktop",
     "desktop:dev": "tauri dev",
     "desktop:build": "tauri build",
-    "test:desktop": "node tests/ui/runtime.mjs && node tests/ui/teleop.mjs && node tests/unit/i18n-test.mjs && node tests/unit/connection-test.mjs && node tests/ui/desktop.mjs",
+    "test:desktop": "node tests/unit/licenses-test.mjs && node tests/ui/runtime.mjs && node tests/ui/teleop.mjs && node tests/unit/i18n-test.mjs && node tests/unit/connection-test.mjs && node tests/ui/desktop.mjs",
     "field:export": "node tools/field/export.mjs"
   },
   "type": "module",

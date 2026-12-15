@@ -362,6 +362,7 @@ export default {
     "Select one URDF and its meshes, up to 64 MB in total.",
   关闭帮助: "Close help",
   帮助主题: "Help topics",
+  关于与许可: "About & licenses",
   轴: "axis",
   峰值: "Peak",
   连杆: "links",
