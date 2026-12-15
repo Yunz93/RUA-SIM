@@ -1,6 +1,6 @@
 {
   "name": "rua-sim",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Robot pick-and-place simulation with MuJoCo, Three.js and Tauri",
   "scripts": {
     "build": "node scripts/build.mjs",
