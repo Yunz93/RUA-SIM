@@ -1,3 +1,4 @@
+import {manualClock} from "../simulation-clock.mjs";
 // Live G2 acceptance run. No planner fixtures, no automatic fallback or retry.
 import { chromium } from "playwright-core";
 import { gateway } from "../../server/gateway.mjs";
@@ -42,16 +43,7 @@ try {
   if (frames) {
     mkdirSync(frames, { recursive: true });
     // Only advance the animation clock manually when recording. Network and inference run in wall time.
-    await page.addInitScript(() => {
-      const raf = window.requestAnimationFrame.bind(window);
-      window.requestAnimationFrame = (cb) => {
-        if (cb.toString().includes("requestAnimationFrame(")) {
-          window.advanceFrame = cb;
-          return 1;
-        }
-        return raf(cb);
-      };
-    });
+    await page.addInitScript(manualClock);
   }
   await page.goto("http://127.0.0.1:" + server.address().port);
   const click = (s) =>
@@ -103,7 +95,7 @@ try {
   if (frames) {
     await page.evaluate(() => {
       window.start = performance.now();
-      window.advanceFrame(start);
+      return window.advanceFrame(window.start);
     });
     for (let i = 0; i <= 240; i++) {
       await page.evaluate(

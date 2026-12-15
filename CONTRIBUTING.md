@@ -1,8 +1,9 @@
 # Development
 
-Use Node.js 22.12 or later and Python 3.10 or later. Run commands from the project root.
+Use Node.js 22.18 or later, Python 3.10 or later, and stable Rust with rustup. Node runs the TypeScript modules directly. Run commands from the project root.
 
 ```sh
+rustup target add wasm32-unknown-unknown
 npm ci
 npm run build:desktop
 npm start
@@ -15,6 +16,8 @@ Open the loopback address printed by the server. The default port is 8787. The s
 | Directory | Contents |
 | --- | --- |
 | `src/` | Workbench entry point, HTML and styles |
+| `core/` | Rust inverse kinematics, joint and velocity checks, actuator mapping and RGB-D measurements |
+| `src/runtime/` | Typed WASM bindings, solver clock, telemetry, worker and native command transport |
 | `src/planning/` | Planner protocol, perception, closed-loop state and model settings |
 | `src/robots/` | Robot profiles, controllers and analytic inverse kinematics |
 | `src/simulation/` | MuJoCo physics, robot kinematics, motion and resource binding |
@@ -39,6 +42,23 @@ System 1 accepts one segment at a time. The planner can set `allow_slowdown: tru
 The [offline demo](src/simulation/offline-motion.js) owns the fixed pick sequence. [Local scoring](src/simulation/scoring.js) can audit the final scene independently. Keep both out of visual observations. The [policy adapters](src/planning/policies.js) provide protocol previews only. Run `node tests/unit/layers-test.mjs` to exercise the three layers without a browser or an API key.
 
 System 2 receives recent completed motions with measured duration, contact time and the resulting pose. Only truth mode includes initial object positions and support heights. The shared IK samples describe robot kinematics. Each sample passes a continuous approach and descent check for both arms in the standard posture. A sample provides no occupancy or collision guarantee.
+
+## Motion runtime
+
+The [control loop](src/planning/control-loop.ts) owns decision deadlines, cancellation and retries. The [executor](src/simulation/executor.js) binds one action to a motion plan. Rust computes the serial-chain inverse kinematics and checks velocity and position limits. The controller still owns path selection and decides whether an action permits retiming.
+
+The [solver clock](src/runtime/clock.ts) requests at most one batch at a time. The render loop only refreshes the scene. A batch covers at most 150 steps of 2 ms each. Pause, reset and a changed plan invalidate outstanding work before it can change the scene. Contact checks run every five steps and telemetry samples every 25 steps. The worker receives actuator commands and simulation state. Model requests and camera frames stay outside the physics worker.
+
+Tauri expands G2 actuator commands in native Rust through one binary IPC call per batch. Browser builds run the same operation in the worker using the Rust WASM module. Both use the same MuJoCo WASM build. Manual jogging, direct single steps and Node tools use the synchronous solver. If the worker is unavailable the workbench logs a warning and continues locally. A new plant with actuator activation or history state must extend the snapshot contract before using background integration.
+
+RGB-D processing uses the rendered RGBA and packed depth buffers. The camera calibration and the original image remain in the frontend. Pure RGB mode skips depth decoding.
+
+Run these checks after building the workbench.
+
+- `npm run test:core` runs native Rust unit tests, TypeScript checks and a 5,250-step solver comparison. It checks feedback at 50 ms intervals and tests cancellation and synchronous handoff.
+- `npm run bench:motion` measures 150 G2 inverse-kinematics probes, path compilation, synthetic RGB-D processing and a synchronous grasp. Set `CHROMIUM` and add `-- --browser` to measure frame intervals during a separate offline 2× playback. Append `--software` to force SwiftShader. Compare medians on the same host. These timings exclude model calls.
+- `npm run test:desktop` checks the background worker, paused and discarded batches, desktop CSP and workbench controls using Chromium.
+- `cargo run --release --locked --manifest-path src-tauri/Cargo.toml --features custom-protocol --example servo_smoke` opens a temporary native test window and checks that the G2 task completes through native IPC and the worker. It uses a private webview and exposes no keychain commands.
 
 ## Live Flash benchmark
 

@@ -1,3 +1,12 @@
+import {
+  available,
+  releasePhysics,
+  runBatch,
+  sessionID,
+  startPhysicsWorker,
+} from "../runtime/physics-client.ts";
+import { servoPacket } from "../runtime/servo.ts";
+import { pairs } from "../runtime/physics-batch.ts";
 import loadMujoco from "@mujoco/mujoco";
 import { dt, validateSetpoint } from "./servo.js";
 // Keep Three's right-handed axes (Y up). One display unit is 300 mm.
@@ -11,15 +20,27 @@ export const traySurface = Object.freeze({
   support_z_m: +(trayFloor * M).toFixed(5),
   wall_thickness_m: +(trayWall * M).toFixed(5),
 });
+function decodeBase64(b64) {
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
 export async function loadPhysics() {
   const options = {};
   if (typeof document !== "undefined") {
     const tag = document.getElementById("mujoco");
+    const encoded = tag?.textContent?.trim();
     options.locateFile = (name) => name;
-    options.wasmBinary = Uint8Array.from(atob(tag.textContent), (c) =>
-      c.charCodeAt(0),
-    );
-    tag.remove();
+    if (encoded) {
+      options.wasmBinary = decodeBase64(encoded);
+      tag.remove();
+    } else {
+      const res = await fetch("mujoco.wasm");
+      if (!res.ok) throw Error("无法加载 MuJoCo WASM (" + res.status + ")");
+      options.wasmBinary = new Uint8Array(await res.arrayBuffer());
+    }
+    startPhysicsWorker(options.wasmBinary);
   }
   return await loadMujoco(options);
 }
@@ -174,12 +195,12 @@ export function stationXML(objects, group, friction) {
 // The optional monitor is local telemetry only. It never supplies actuator commands.
 export function createPlant(
   mj,
-  { objects, bases = [], friction = 1, home, group = null, monitor },
+  { objects, bases = [], friction = 1, home, group = null, monitor, backend },
 ) {
   const whole = group?.driver?.(group, friction);
-  const model = mj.MjModel.from_xml_string(
-      makeXML(objects, bases, friction, group, whole),
-    ),
+  const id = sessionID();
+  const xml = makeXML(objects, bases, friction, group, whole);
+  const model = mj.MjModel.from_xml_string(xml),
     data = new mj.MjData(model);
   const free = objects.filter((o) => o.kind !== "tray");
   const offset = model.nq - 7 * free.length;
@@ -209,13 +230,12 @@ export function createPlant(
   let [jaw0, jaw1] = whole
     ? whole.index(objectStart)
     : [objectStart - 2, objectStart - 1];
-  function drive(p, gap, q) {
+  function drive(p, gap, q, ctrl = data.ctrl) {
     if (group) {
-      data.ctrl.set(q);
-      data.ctrl[offset - 2] = data.ctrl[offset - 1] = (gap * M) / 2;
+      ctrl.set(q);
+      ctrl[offset - 2] = ctrl[offset - 1] = (gap * M) / 2;
       return;
     }
-    const ctrl = data.ctrl;
     for (let i = 0; i < 2; i++) {
       ctrl[i * 3] = M * (p.x + (i ? 1 : -1) * (gap / 2 + padRadius));
       ctrl[i * 3 + 1] = M * p.y;
@@ -228,24 +248,13 @@ export function createPlant(
     data.qpos.set(data.ctrl);
   }
   mj.mj_forward(model, data);
-  function contact() {
-    const c = data.contact;
-    const problem = whole?.check(
-      c,
-      data.ncon,
-      tick * dt,
-      objectStart,
-      1,
-      data.qpos,
-    );
-    if (problem) fault = problem;
+  function contact(contactPairs) {
+    const ncon = contactPairs.length / 2;
     let pads = 0;
     if (monitor) masks.fill(0);
-    for (let n = 0; n < data.ncon; n++) {
-      const pair = c.get(n);
-      const a = pair.geom1,
-        b = pair.geom2;
-      pair.delete();
+    for (let n = 0; n < ncon; n++) {
+      const a = contactPairs[2 * n],
+        b = contactPairs[2 * n + 1];
       if (a === jaw0 || b === jaw0) pads |= 1;
       if (a === jaw1 || b === jaw1) pads |= 2;
       if (monitor) {
@@ -256,7 +265,17 @@ export function createPlant(
         }
       }
     }
-    c.delete();
+    if (whole) {
+      const problem = whole.checkPairs(
+        contactPairs,
+        ncon,
+        tick * dt,
+        objectStart,
+        1,
+        data.qpos,
+      );
+      if (problem) fault = problem;
+    }
     fingerContacts = Number(!!(pads & 1)) + Number(!!(pads & 2));
   }
   function selectArm(next) {
@@ -266,18 +285,101 @@ export function createPlant(
       [jaw0, jaw1] = whole.index(objectStart);
     }
   }
+  // Compute control samples without mutating the live model. Only a matching
+  // owner may commit the response. Manual steps can always start from data.
+  let batch,
+    distance,
+    generation = 0;
+  async function prepare(until, command) {
+    const count = Math.round(until / dt) - tick;
+    if (
+      (!backend && !available()) ||
+      count <= 0 ||
+      count > 150 ||
+      fault ||
+      group?.manual
+    )
+      return;
+    const version = generation;
+    const program = whole?.program;
+    const packed = program && servoPacket(program, count);
+    const controls = packed?.packet ?? new Float64Array(model.nu * count);
+    for (let i = 0; i < count; i++) {
+      const time = (tick + i + 1) * dt;
+      const cmd = command(time);
+      validateSetpoint(active, cmd, time);
+      if (program)
+        program.sample(cmd.driveTime ?? time, cmd.q, cmd.width, packed.row(i));
+      else
+        drive(
+          cmd.p,
+          cmd.width,
+          cmd.q,
+          controls.subarray(i * model.nu, (i + 1) * model.nu),
+        );
+    }
+    const result = await (backend ?? runBatch)({
+      id,
+      xml,
+      count,
+      tick,
+      whole: !!whole,
+      program: !!program,
+      controls,
+      jaws: [jaw0, jaw1],
+      time: data.time,
+      q: data.qpos.slice(),
+      v: data.qvel.slice(),
+      warm: data.qacc_warmstart.slice(),
+      bias: whole ? data.qfrc_bias.slice() : new Float64Array(),
+    });
+    if (!result) return;
+    return () => {
+      if (version !== generation || result.tick !== tick) return false;
+      batch = result;
+      return true;
+    };
+  }
+  function consume() {
+    const i = tick - batch.tick;
+    data.qpos.set(batch.poses.subarray(i * model.nq, (i + 1) * model.nq));
+    data.qvel.set(batch.velocities.subarray(i * model.nv, (i + 1) * model.nv));
+    tick++;
+    if (tick % 5 === 0)
+      contact(
+        batch.contacts[Math.floor(tick / 5) - Math.floor(batch.tick / 5) - 1],
+      );
+    if (i === batch.count - 1 || tick % 25 === 0) {
+      const g = data.geom_xpos;
+      g.set(batch.jaws.subarray(i * 7, i * 7 + 3), jaw0 * 3);
+      g.set(batch.jaws.subarray(i * 7 + 3, i * 7 + 6), jaw1 * 3);
+      distance = batch.jaws[i * 7 + 6];
+    }
+    if (i === batch.count - 1) {
+      data.time = batch.time;
+      data.ctrl.set(batch.ctrl);
+      data.qfrc_applied.set(batch.applied);
+      data.qacc_warmstart.set(batch.warm);
+      if (whole) data.qfrc_bias.set(batch.bias);
+      batch = undefined;
+    }
+  }
   function advance(until, command) {
     if (!Number.isFinite(until) || until < 0) throw Error("仿真时间无效");
     const count = Math.round(until / dt);
     while (!fault && tick < count) {
       const time = (tick + 1) * dt;
-      const cmd = command(time);
-      validateSetpoint(active, cmd, time);
-      if (whole) whole.drive(data, cmd.driveTime ?? time, cmd.width, cmd.q);
-      else drive(cmd.p, cmd.width, cmd.q);
-      mj.mj_step(model, data);
-      tick++;
-      if (tick % 5 === 0) contact();
+      if (batch) consume();
+      else {
+        distance = undefined;
+        const cmd = command(time);
+        validateSetpoint(active, cmd, time);
+        if (whole) whole.drive(data, cmd.driveTime ?? time, cmd.width, cmd.q);
+        else drive(cmd.p, cmd.width, cmd.q);
+        mj.mj_step(model, data);
+        tick++;
+        if (tick % 5 === 0) contact(pairs(data));
+      }
       if (fingerContacts === 2) bothPadTicks++;
       monitor?.sample(time, dt, body, fingerContacts);
     }
@@ -311,7 +413,7 @@ export function createPlant(
             z: (q[2] + q[5]) / (2 * M),
           },
       width: whole
-        ? mj.mj_geomDistance(model, data, jaw0, jaw1, 1, null) / M
+        ? (distance ?? mj.mj_geomDistance(model, data, jaw0, jaw1, 1, null)) / M
         : group
           ? (q[offset - 2] + q[offset - 1]) / M
           : (q[3] - q[0]) / M - 2 * padRadius,
@@ -323,13 +425,17 @@ export function createPlant(
   }
   return {
     advance,
+    prepare,
     selectArm,
     body,
     resetClock() {
+      generation++;
       tick = bothPadTicks = fingerContacts = 0;
       masks.fill(0);
     },
     moveTarget(o) {
+      generation++;
+      distance = undefined;
       const i = free.indexOf(o);
       if (i < 0) return;
       const pos = offset + 7 * i,
@@ -341,6 +447,8 @@ export function createPlant(
       mj.mj_forward(model, data);
     },
     dispose() {
+      generation++;
+      releasePhysics(id);
       data.delete();
       model.delete();
     },

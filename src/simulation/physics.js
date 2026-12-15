@@ -26,15 +26,15 @@ export function dynamics(
     monitor,
   });
   let retry = false;
+  const source = (command) =>
+    retry && !group?.rig
+      ? (time) => ({ ...command(time), driveTime: Math.max(1, time) })
+      : command;
   return {
     ...plant,
+    prepare: (until, command) => plant.prepare(until, source(command)),
     advance(until, command) {
-      const reading = plant.advance(
-        until,
-        retry && !group?.rig
-          ? (time) => ({ ...command(time), driveTime: Math.max(1, time) })
-          : command,
-      );
+      const reading = plant.advance(until, source(command));
       return { ...reading, ...monitor.read() };
     },
     selectTransfer(next, object, goal) {

@@ -1,3 +1,4 @@
+import { objectTerms } from "./object-terms.js";
 // Offline demo only. Cloud instructions never pass through this parser.
 export function wantsExchange(text) {
   return (
@@ -14,9 +15,9 @@ export function localPair(instruction, items) {
   const ids =
     instruction.match(/#[a-z0-9]+/gi)?.map((s) => s.slice(1).toLowerCase()) ??
     [];
+  const terms = objectTerms(instruction);
   const named = choices.filter(
-    (o) =>
-      instruction.includes(o.name) || instruction.includes(o.name.slice(0, 2)),
+    (o) => terms.includes(o.name) || terms.includes(o.name.slice(0, 2)),
   );
   const pair = ids.length
     ? ids

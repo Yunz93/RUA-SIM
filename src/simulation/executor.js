@@ -222,6 +222,13 @@ export class MotionExecutor {
       };
     return { plan: next, first, scan: !!scan };
   }
+  prepare(until) {
+    if (this.active)
+      return this.#plant.prepare?.(
+        Math.min(until, this.plan.until),
+        this.plan.command,
+      );
+  }
   advance(until) {
     if (!this.active && this.reading && until <= this.time + dt / 2)
       return this.reading;

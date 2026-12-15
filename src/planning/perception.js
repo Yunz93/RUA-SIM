@@ -1,78 +1,35 @@
+import {
+  analyzeDepth,
+  cameraWidth as W,
+  cameraHeight as H,
+} from "../runtime/kernel.ts";
 import * as T from "three";
 export const perceptions = {
   vision: "纯视觉自主",
   assisted: "视觉辅助 · RGB-D",
   truth: "仿真真值",
 };
-const W = 640,
-  H = 480;
 const round = (x) => +x.toFixed(6);
 const world = (v) => [v.x, -v.z, v.y].map(round);
 
 // Read only the rendered RGB and optical depth buffers. No scene queries or
 // object metadata are available to the image processing code.
-function regions(rgb, depth, unproject) {
-  const tags = new Uint8Array(W * H);
+function assistance({ depth, regions }, unproject) {
   const grid = [];
-  for (let y = 0; y < H; y++) {
+  for (let y = 12; y < H; y += 24) {
     const row = [];
-    for (let x = 0; x < W; x++) {
-      const i = y * W + x,
-        d = depth[i];
-      if (y % 24 === 12 && x % 24 === 12) row.push(d);
-      if (!d || d > 2000) continue;
-      const r = rgb[i * 4],
-        g = rgb[i * 4 + 1],
-        b = rgb[i * 4 + 2];
-      const max = Math.max(r, g, b),
-        min = Math.min(r, g, b);
-      if (max - min > 36) tags[i] = r === max ? 1 : b === max ? 2 : 3;
-      else if (max > 70 && max < 200) tags[i] = 4;
-    }
-    if (row.length) grid.push(row);
-  }
-  const blobs = [];
-  for (let i = 0; i < tags.length; i++) {
-    const label = tags[i];
-    if (!label) continue;
-    const stack = [i];
-    tags[i] = 0;
-    let left = W,
-      right = 0,
-      top = H,
-      bottom = 0;
-    for (let k = 0; k < stack.length; k++) {
-      const n = stack[k],
-        x = n % W,
-        y = Math.floor(n / W);
-      left = Math.min(x, left);
-      right = Math.max(x, right);
-      top = Math.min(y, top);
-      bottom = Math.max(y, bottom);
-      for (const j of [x ? n - 1 : -1, x < W - 1 ? n + 1 : -1, n - W, n + W]) {
-        if (tags[j] === label && Math.abs(depth[j] - depth[n]) < 32) {
-          tags[j] = 0;
-          stack.push(j);
-        }
-      }
-    }
-    if (stack.length < 60 || right - left < 6 || bottom - top < 6) continue;
-    const u = Math.round((left + right) / 2),
-      v = Math.round((top + bottom) / 2);
-    const z = depth[v * W + u];
-    if (z)
-      blobs.push({
-        bbox_px: [left, top, right, bottom],
-        tone: ["", "warm", "blue", "green", "gray"][label],
-        surface_m: unproject([u, v], undefined),
-        area_px: stack.length,
-      });
+    for (let x = 12; x < W; x += 24) row.push(depth[y * W + x]);
+    grid.push(row);
   }
   return {
     depth_mm: grid,
     grid_start_px: [12, 12],
     grid_stride_px: 24,
-    regions: blobs.sort((a, b) => b.area_px - a.area_px).slice(0, 24),
+    regions: regions.map(({ bbox_px, tone, area_px }) => {
+      const [l, t, r, b] = bbox_px;
+      const pixel = [Math.round((l + r) / 2), Math.round((t + b) / 2)];
+      return { bbox_px, tone, surface_m: unproject(pixel, undefined), area_px };
+    }),
   };
 }
 export function photograph(renderer, scene, cam, assisted) {
@@ -87,7 +44,7 @@ export function photograph(renderer, scene, cam, assisted) {
     rgb = new Uint8ClampedArray(pixels.length);
   const saved = renderer.getRenderTarget(),
     override = scene.overrideMaterial;
-  const depth = assisted ? new Uint16Array(W * H) : null;
+  let frame;
   const material = assisted
     ? new T.MeshDepthMaterial({
         depthPacking: T.RGBADepthPacking,
@@ -103,24 +60,12 @@ export function photograph(renderer, scene, cam, assisted) {
     read();
     for (let y = 0; y < H; y++)
       rgb.set(pixels.subarray((H - 1 - y) * W * 4, (H - y) * W * 4), y * W * 4);
-    if (depth) {
+    if (assisted) {
       scene.overrideMaterial = material;
       target.texture.colorSpace = T.NoColorSpace;
       target.dispose();
       read();
-      for (let y = 0; y < H; y++)
-        for (let x = 0; x < W; x++) {
-          const i = ((H - y - 1) * W + x) * 4;
-          const z =
-            (pixels[i] +
-              (pixels[i + 1] + (pixels[i + 2] + pixels[i + 3] / 255) / 256) /
-                256) /
-            256;
-          const mm =
-            (300 * camera.near * camera.far) /
-            (camera.far - z * (camera.far - camera.near));
-          depth[y * W + x] = mm < 5000 ? Math.round(mm) : 0;
-        }
+      frame = analyzeDepth(rgb, pixels, camera.near, camera.far);
     }
   } finally {
     renderer.setRenderTarget(saved);
@@ -157,7 +102,7 @@ export function photograph(renderer, scene, cam, assisted) {
       .addScaledVector(down, (y + 0.5 - H / 2) / f);
     const d = Number.isFinite(height)
       ? (height - origin.y) / ray.y
-      : depth?.[Math.floor(y) * W + Math.floor(x)] / 1000;
+      : frame?.depth[Math.floor(y) * W + Math.floor(x)] / 1000;
     if (!(d > 0 && d < 5))
       throw Error("请指定可见像素和估计表面高度，或换角度观察");
     return world(origin.clone().addScaledVector(ray, d));
@@ -176,6 +121,6 @@ export function photograph(renderer, scene, cam, assisted) {
       down: world(down),
       forward: world(forward),
     },
-    ...(assisted ? { assistance: regions(rgb, depth, unproject) } : {}),
+    ...(assisted ? { assistance: assistance(frame, unproject) } : {}),
   };
 }

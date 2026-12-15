@@ -10,7 +10,11 @@ export {
   validateConfig,
 } from "./providers/index.js";
 export { visionOptions } from "./providers/deepseek.js";
-export { PlanningInterruption, plannerTimeoutMs } from "./transport.js";
+export {
+  PlanningInterruption,
+  plannerTimeoutMs,
+  testConnection,
+} from "./transport.js";
 const ensure = (ok, why) => {
   if (!ok) throw Error(why);
 };

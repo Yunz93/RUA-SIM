@@ -30,6 +30,62 @@ export function traceCopy(value, key) {
   );
 }
 
+export function parseModelJSON(text) {
+  const cleaned = text.trim().replace(/^```(?:json)?\s*|\s*```$/gi, "");
+  try {
+    return JSON.parse(cleaned);
+  } catch (original) {
+    // Fallback: extract the first balanced top-level JSON object when a model wraps JSON in prose.
+    let start = -1,
+      depth = 0,
+      inString = false,
+      escaped = false;
+    for (let i = 0; i < cleaned.length; i++) {
+      const ch = cleaned[i];
+      if (inString) {
+        if (escaped) escaped = false;
+        else if (ch === "\\") escaped = true;
+        else if (ch === '"') inString = false;
+        continue;
+      }
+      if (ch === '"') {
+        inString = true;
+        continue;
+      }
+      if (ch === "{") {
+        if (depth === 0) start = i;
+        depth++;
+      } else if (ch === "}") {
+        if (depth > 0) depth--;
+        if (depth === 0 && start >= 0) {
+          try {
+            return JSON.parse(cleaned.slice(start, i + 1));
+          } catch {
+            start = -1;
+          }
+        }
+      }
+    }
+    throw original;
+  }
+}
+
+export async function testConnection(c, signal) {
+  const payload = {
+    version: "4.0",
+    type: "connection_check",
+    observation_id:
+      "ping_" + crypto.getRandomValues(new Uint32Array(2)).join("_"),
+    instruction: "Respond with {\"action\":\"observe\"}.",
+    robot: { actions: ["observe"] },
+  };
+  const system =
+    'Connectivity test. Reply with ONLY the flat JSON object {"action":"observe"}.';
+  const start = performance.now();
+  await request(c, payload, system, signal);
+  return { latency_ms: Math.round(performance.now() - start) };
+}
+
 export async function request(
   c,
   payload,
@@ -157,9 +213,7 @@ export async function request(
       throw new PlanningInterruption(missing);
     let content;
     try {
-      content = JSON.parse(
-        text.trim().replace(/^```(?:json)?\s*|\s*```$/gi, ""),
-      );
+      content = parseModelJSON(text);
     } finally {
       received = true;
       emit("receive", {

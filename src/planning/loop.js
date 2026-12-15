@@ -1,7 +1,4 @@
-import { PlanningInterruption } from "./transport.js";
-// Decisions happen at simulation boundaries. A suspended request never owns
-// the next transition, even if its transport ignores AbortSignal.
-export const maxRounds = 24;
+export { ControlLoop, maxRounds } from "./control-loop.ts";
 export const labels = {
   goal: "解析指令",
   move_head: "转头观察",
@@ -47,71 +44,4 @@ export function liveObservation(objects, neutral = false) {
     ),
     size_m: [o.w, o.d, o.h].map((n) => +(n * 0.3).toFixed(5)),
   }));
-}
-
-export class ControlLoop {
-  round = 0;
-  attempt = 1;
-  history = [];
-  stage = "goal";
-  paused = false;
-  controller = null;
-  until = 0;
-  firmAt = null;
-
-  constructor(instruction, decide, apply, fail, notify = () => {}) {
-    this.notify = notify;
-    this.instruction = instruction;
-    this.decide = decide;
-    this.apply = apply;
-    this.fail = fail;
-  }
-
-  cancel() {
-    this.controller?.abort();
-    this.controller = null;
-  }
-
-  async observe(stage, retry = false) {
-    this.notice = "";
-    this.cancel();
-    this.stage = stage;
-    if (this.paused) return;
-    if (this.round >= maxRounds) return this.fail("已达到闭环决策上限");
-    const controller = (this.controller = new AbortController());
-    this.round++;
-    try {
-      const result = await this.decide(
-        stage,
-        controller.signal,
-        retry ? this.lastFailure : undefined,
-      );
-      if (controller.signal.aborted) return;
-      this.controller = null;
-      this.stage = null;
-      this.history.push({ round: this.round, stage, action: result.action });
-      this.apply(result);
-    } catch (e) {
-      if (controller.signal.aborted) return;
-      if (
-        !(e instanceof PlanningInterruption) ||
-        !this.stage ||
-        this.round >= maxRounds
-      )
-        return this.fail(e.message);
-      this.lastFailure = e.message;
-      // A null delay requests manual retry (e.g. a long vision timeout).
-      this.paused = retry || e.delay === null || e.delay > 5000;
-      this.notice =
-        e.message + (this.paused ? "，已暂停，可点击继续重试" : "，即将重试");
-      this.notify(this.notice);
-      if (this.paused) return;
-      const timer = setTimeout(() => {
-        if (!controller.signal.aborted) this.observe(stage, true);
-      }, e.delay);
-      controller.signal.addEventListener("abort", () => clearTimeout(timer), {
-        once: true,
-      });
-    }
-  }
 }

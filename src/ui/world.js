@@ -34,7 +34,16 @@ export function world(el, dispatch) {
   controls.maxZoom = 3;
   controls.maxPolarAngle = 1.53;
   controls.enableDamping = false;
-  controls.enablePan = false;
+  controls.enablePan = true;
+  controls.screenSpacePanning = true;
+  renderer.domElement.addEventListener("webglcontextlost", (e) => {
+    e.preventDefault();
+    dispatch("contextLost");
+  });
+  renderer.domElement.addEventListener("webglcontextrestored", () => {
+    dirty = true;
+    dispatch("contextRestored");
+  });
   const env = new RoomEnvironment(),
     pm = new T.PMREMGenerator(renderer);
   scene.environment = pm.fromScene(env, 0.04).texture;
@@ -310,7 +319,7 @@ export function world(el, dispatch) {
   function remove(g) {
     if (!g) return;
     g.traverse((o) => {
-      o.geometry?.dispose();
+      if (o.geometry && !o.geometry.userData?.shared) o.geometry.dispose();
       if (o.material?.transparent) o.material.dispose();
     });
     g.removeFromParent();
@@ -320,7 +329,8 @@ export function world(el, dispatch) {
     path,
     k,
     dirty = true,
-    view = 0;
+    view = 0,
+    gridWanted = true;
   function buildRobot(type, custom) {
     const changed = isStation(k) !== isStation(type);
     k = type;
@@ -333,7 +343,11 @@ export function world(el, dispatch) {
     if (changed) fit();
     mobile = null;
     arms.forEach((a) =>
-      a.feedback ? a.root.removeFromParent() : remove(a.root),
+      a.dispose
+        ? a.dispose()
+        : a.feedback
+          ? a.root.removeFromParent()
+          : remove(a.root),
     );
     if (whole) {
       mobile = g2View();
@@ -384,9 +398,23 @@ export function world(el, dispatch) {
   }
   const helper = new T.Box3Helper(new T.Box3(), 0xc4530e);
   scene.add(helper);
+  const ringMat = new T.MeshBasicMaterial({
+    color: 0xc4530e,
+    transparent: true,
+    opacity: 0.45,
+    side: T.DoubleSide,
+    depthWrite: false,
+  });
+  const dragRing = new T.Mesh(new T.RingGeometry(0.18, 0.22, 32), ringMat);
+  dragRing.rotation.x = -pi / 2;
+  dragRing.position.y = 0.005;
+  dragRing.visible = false;
+  scene.add(dragRing);
+  let overlapAlert = false;
   function sync(objects, selection, hidden) {
     for (const o of objects) {
       const a = items[o.id];
+      if (!a) continue;
       a.g.position.set(o.x, 0, o.z);
       a.body.quaternion.fromArray(o.rotation || [0, 0, 0, 1]);
       a.body.position.copy(
@@ -397,8 +425,18 @@ export function world(el, dispatch) {
       a.sh.material.opacity = 0.72 / (1 + 8 * (o.y || 0));
     }
     helper.visible = !!items[selection] && !hidden.has(selection);
-    if (helper.visible)
+    if (helper.visible) {
       helper.box.setFromObject(items[selection].body).expandByScalar(0.022);
+      helper.material.color.setHex(overlapAlert ? 0xd43525 : 0xc4530e);
+    }
+    const draggingObj = drag && objects.find((o) => o.id === drag);
+    dragRing.visible = !!draggingObj;
+    if (draggingObj) {
+      const r = Math.max(draggingObj.w, draggingObj.d || draggingObj.w) * 0.65;
+      dragRing.position.set(draggingObj.x, 0.006, draggingObj.z);
+      dragRing.scale.set(r / 0.2, r / 0.2, 1);
+      ringMat.color.setHex(overlapAlert ? 0xd43525 : 0xc4530e);
+    }
     arms.forEach((a) => (a.root.visible = !hidden.has("robot")));
     table.visible = !hidden.has("table");
     dirty = true;
@@ -444,6 +482,38 @@ export function world(el, dispatch) {
   }
   new ResizeObserver(resize).observe(el);
   const axes = document.getElementById("axes");
+  const svgNS = "http://www.w3.org/2000/svg";
+  const axisSpecs = [
+    [V(1, 0, 0), "X", "#c74f42"],
+    [V(0, 0, -1), "Y", "#358862"],
+    [up.clone(), "Z", "#477187"],
+  ];
+  const axisNodes = axisSpecs.map(([, label, col]) => {
+    const line = document.createElementNS(svgNS, "path");
+    line.setAttribute("stroke", col);
+    line.setAttribute("stroke-width", "2.3");
+    const dot = document.createElementNS(svgNS, "circle");
+    dot.setAttribute("r", "3");
+    dot.setAttribute("fill", col);
+    const text = document.createElementNS(svgNS, "text");
+    text.setAttribute("text-anchor", "middle");
+    text.setAttribute("fill", col);
+    text.setAttribute("font-weight", "600");
+    text.setAttribute("font-size", "11");
+    text.textContent = label;
+    axes.append(line, dot, text);
+    return { line, dot, text };
+  });
+  const originDot = document.createElementNS(svgNS, "circle");
+  originDot.setAttribute("cx", "40");
+  originDot.setAttribute("cy", "40");
+  originDot.setAttribute("r", "4");
+  originDot.setAttribute("fill", "#757970");
+  axes.append(originDot);
+  const axisVec = new T.Vector3();
+  const axisQuat = new T.Quaternion();
+  const zoomEl = document.getElementById("zoom");
+  let lastZoomText = "";
   function aim() {
     const { position, aim } = data[k].camera;
     if (mobile) {
@@ -460,6 +530,7 @@ export function world(el, dispatch) {
     aim();
     const overlays = [
       helper,
+      dragRing,
       path,
       grid,
       ...shadows,
@@ -477,50 +548,34 @@ export function world(el, dispatch) {
   function refresh() {
     if (!dirty) return;
     dirty = false;
-    if (mobile && view === 4) {
+    const headView = !!(mobile && view === 4);
+    grid.visible = gridWanted && !headView;
+    if (headView) {
       aim();
       renderer.render(scene, sensorCam);
     } else renderer.render(scene, camera);
-    const q = (view === 4 ? sensorCam : camera).quaternion.clone().invert();
-    axes.innerHTML =
-      [
-        [V(1, 0, 0), "X", "#c74f42"],
-        [V(0, 0, -1), "Y", "#358862"],
-        [up.clone(), "Z", "#477187"],
-      ]
-        .map(([p, label, col]) => {
-          p.applyQuaternion(q);
-          const x = p.x * 25,
-            y = -p.y * 25;
-          return (
-            '<path d="M40 40l' +
-            x +
-            " " +
-            y +
-            '" stroke="' +
-            col +
-            '" stroke-width="2.3"/><circle cx="' +
-            (40 + x) +
-            '" cy="' +
-            (40 + y) +
-            '" r="3" fill="' +
-            col +
-            '"/><text text-anchor="middle" x="' +
-            (40 + x * 1.36) +
-            '" y="' +
-            (44 + y * 1.36) +
-            '" fill="' +
-            col +
-            '" font-weight="600" font-size="11">' +
-            label +
-            "</text>"
-          );
-        })
-        .join("") + '<circle cx="40" cy="40" r="4" fill="#757970"/>';
-    document.getElementById("zoom").textContent =
-      Math.round(camera.zoom * 100) + "%";
+    axisQuat.copy((headView ? sensorCam : camera).quaternion).invert();
+    for (let i = 0; i < axisSpecs.length; i++) {
+      axisVec.copy(axisSpecs[i][0]).applyQuaternion(axisQuat);
+      const x = axisVec.x * 25,
+        y = -axisVec.y * 25;
+      const { line, dot, text } = axisNodes[i];
+      line.setAttribute("d", "M40 40l" + x.toFixed(2) + " " + y.toFixed(2));
+      dot.setAttribute("cx", (40 + x).toFixed(2));
+      dot.setAttribute("cy", (40 + y).toFixed(2));
+      text.setAttribute("x", (40 + x * 1.36).toFixed(2));
+      text.setAttribute("y", (44 + y * 1.36).toFixed(2));
+    }
+    const nextZoom = Math.round(camera.zoom * 100) + "%";
+    if (nextZoom !== lastZoomText) {
+      lastZoomText = nextZoom;
+      zoomEl.textContent = nextZoom;
+    }
   }
   controls.addEventListener("change", () => {
+    controls.target.x = T.MathUtils.clamp(controls.target.x, -4, 4);
+    controls.target.y = T.MathUtils.clamp(controls.target.y, -2.5, 3);
+    controls.target.z = T.MathUtils.clamp(controls.target.z, -4, 4);
     dirty = true;
   });
   function fit(v = 0) {
@@ -556,9 +611,9 @@ export function world(el, dispatch) {
     moveMode = false,
     drag = null;
   const ray = new T.Raycaster(),
-    floorPlane = new T.Plane(up, 0);
-  function cast(e) {
-    if (view === 4) return null;
+    floorPlane = new T.Plane(up, 0),
+    dragPoint = new T.Vector3();
+  function aimRay(e) {
     const rect = el.getBoundingClientRect();
     ray.setFromCamera(
       {
@@ -567,6 +622,10 @@ export function world(el, dispatch) {
       },
       camera,
     );
+  }
+  function cast(e) {
+    if (view === 4) return null;
+    aimRay(e);
     let obj = ray
       .intersectObjects(
         [
@@ -597,9 +656,22 @@ export function world(el, dispatch) {
   );
   el.addEventListener("pointermove", (e) => {
     if (drag) {
-      cast(e);
-      const p = ray.ray.intersectPlane(floorPlane, new T.Vector3());
-      if (p) dispatch("drag", [drag, p.x, p.z]);
+      aimRay(e);
+      if (ray.ray.intersectPlane(floorPlane, dragPoint))
+        dispatch("drag", [drag, dragPoint.x, dragPoint.z]);
+    }
+  });
+  el.addEventListener("dblclick", (e) => {
+    if (view === 4) return;
+    const id = cast(e);
+    if (id && items[id]) {
+      const box = new T.Box3().setFromObject(items[id].body);
+      box.getCenter(controls.target);
+      camera.zoom = Math.max(camera.zoom, 1.45);
+      camera.updateProjectionMatrix();
+      controls.update();
+      dirty = true;
+      dispatch("pick", id);
     }
   });
   function finish(e) {
@@ -609,10 +681,15 @@ export function world(el, dispatch) {
       Math.hypot(e.clientX - start[0], e.clientY - start[1]) < 4
     )
       dispatch("pick", start[2]);
-    if (drag) dispatch("dragEnd");
+    if (drag) {
+      overlapAlert = false;
+      dragRing.visible = false;
+      dispatch("dragEnd");
+    }
     drag = null;
     start = null;
     controls.enabled = view !== 4;
+    dirty = true;
   }
   el.addEventListener("pointerup", finish);
   el.addEventListener("pointercancel", finish);
@@ -648,7 +725,18 @@ export function world(el, dispatch) {
       dirty = true;
     },
     grid(v) {
-      grid.visible = v;
+      gridWanted = v;
+      grid.visible = v && !(mobile && view === 4);
+      dirty = true;
+    },
+    setOverlap(flag) {
+      if (overlapAlert === flag) return;
+      overlapAlert = flag;
+      dirty = true;
+    },
+    setTheme(darkMode) {
+      scene.fog.color.setHex(darkMode ? 0x1b1d1b : 0xf1f0ea);
+      grid.material.opacity = darkMode ? 0.28 : 0.52;
       dirty = true;
     },
   };

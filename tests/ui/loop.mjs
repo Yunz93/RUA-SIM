@@ -1,3 +1,4 @@
+import { manualClock } from "../simulation-clock.mjs";
 import { chromium } from "playwright-core";
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
@@ -107,16 +108,7 @@ await p.route("https://fixture.invalid/**", async (route) => {
     headers: { "Access-Control-Allow-Origin": "*" },
   });
 });
-await p.addInitScript(() => {
-  const raf = window.requestAnimationFrame.bind(window);
-  window.requestAnimationFrame = (cb) => {
-    if (cb.toString().includes("requestAnimationFrame(")) {
-      window.advanceFrame = cb;
-      return 0;
-    }
-    return raf(cb);
-  };
-});
+await p.addInitScript(manualClock);
 const click = (selector) =>
   p
     .locator(selector)
@@ -126,9 +118,9 @@ const act = (a) => click('[data-action="' + a + '"]');
 const status = () => p.locator("#status").textContent();
 const time = () => p.locator("#runtime").textContent();
 const frames = (n) =>
-  p.evaluate((n) => {
+  p.evaluate(async (n) => {
     for (let i = 0; i < n; i++)
-      window.advanceFrame(
+      await window.advanceFrame(
         performance.now() + 100000 + (window.tick = (window.tick || 0) + 160),
       );
   }, n);
@@ -147,6 +139,16 @@ const running = async () => {
     await p.locator("#logs").innerText(),
   );
 };
+// Worker replies yield to the browser. A single batch of test frames can
+// cross several offline decision boundaries, so check each recorded round.
+async function finishOffline() {
+  await running();
+  for (let i = 0; i < 5 && (await status()) !== "任务完成"; i++)
+    await frames(25);
+  assert.equal(await status(), "任务完成");
+  const text = await p.locator("#logs").innerText();
+  for (let i = 1; i <= 5; i++) assert.ok(text.includes("第 " + i + " 轮"));
+}
 const waitRound = () =>
   p.waitForFunction(
     () => document.querySelector("#status").textContent.includes("决策中"),
@@ -434,22 +436,14 @@ try {
   await p.selectOption("#mode", "local");
   await click("#saveConnection");
   await begin();
-  for (let i = 0; i < 5; i++) {
-    await running();
-    await frames(25);
-  }
-  assert.equal(await status(), "任务完成");
+  await finishOffline();
   await loadTarget(0.97);
   await act("language");
   await begin();
   await p.waitForSelector("#moveTarget");
   assert.match(await p.locator("#moveTarget").innerText(), /继续闭环/);
   await click("#moveTarget");
-  for (let i = 0; i < 5; i++) {
-    await running();
-    await frames(25);
-  }
-  assert.equal(await status(), "任务完成");
+  await finishOffline();
   assert.equal(calls.length, beforeOffline);
   assert.equal(await entries.count(), 0);
   assert.deepEqual(errors, []);

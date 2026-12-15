@@ -1,6 +1,6 @@
 [package]
 name = "rua-sim"
-version = "4.0.0"
+version = "0.2.0"
 edition = "2021"
 description = "RUA SIM offline robotics simulation workbench"
 authors = ["RUA SIM contributors"]
@@ -10,6 +10,7 @@ publish = false
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+rua-motion = { path = "../core" }
 tauri = { version = "2", features = [] }
 rfd = "0.16"
 tempfile = "3"

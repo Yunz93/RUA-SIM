@@ -17,6 +17,7 @@ const ask = (text, list = objects) =>
   requestGoal({ mode: "local" }, text, list);
 assert.equal((await ask("把绿色圆柱放进托盘")).goal.target, "c");
 assert.equal((await ask("把橙色方块放进灰色托盘")).goal.target, "a");
+await assert.rejects(ask("Put the orange cube in the red tray"), /灰色托盘/);
 await assert.rejects(ask("把橙色方块放进红色托盘"), /灰色托盘/);
 assert.equal((await ask("把 #a 放入 #b")).goal.target, "a");
 const demo = [
@@ -24,7 +25,12 @@ const demo = [
   objects[1],
   { id: "c", name: "蓝色小方块", role: "target" },
 ];
-for (const text of ["Move #c into tray #b", "把蓝色小方块放到灰色托盘里"]) {
+for (const text of [
+  "Move #c into tray #b",
+  "Put the small blue cube in the gray tray",
+  "Move the blue block into the grey tray",
+  "把蓝色小方块放到灰色托盘里",
+]) {
   assert.deepEqual((await ask(text, demo)).goal, {
     skill: "pick_place",
     target: "c",

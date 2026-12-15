@@ -6,6 +6,7 @@ import { vector } from "./tasks/locate.js";
 export { resolveLandmarks } from "./tasks/locate.js";
 import { maxRounds } from "./loop.js";
 import { robotObservation } from "./visual-observation.js";
+import { locale } from "../ui/i18n/index.js";
 
 export function taskObservation(config, data) {
   const { robot, sensors } = robotObservation(data);
@@ -70,6 +71,38 @@ export function taskObservation(config, data) {
 
 function guide({ robot, perception }) {
   const has = (a) => robot.actions.includes(a);
+  if (locale === "en") {
+    return [
+      'You control a simulated robot. Follow the original instruction, define completion criteria, plan, and execute autonomously. Return exactly one flat JSON object per round (e.g. {"action":"observe"}) where action is a string in robot.actions—no nesting or prose. Optionally include plan and criteria strings; do not output chain-of-thought. After each motion you receive a fresh observation; verify outcomes from feedback instead of assuming commands succeeded. Units are meters, Z-up, table surface z=0. Each round includes the latest observation; observe does not advance time. recent_motion records completed segments and actual duration_ms. Use an explicit wait for requested hold times (motion and inference time do not count). Do not repeat satisfied steps.',
+      perception === "truth"
+        ? "objects lists current centers and outer size_m; object ids work directly as ref. support_z_m is the tray inner floor height and wall_thickness_m is the rim thickness. Check full object footprints (center ± half size) for support and obstacles before moving. If an exact target conflicts with an obstacle, explain and use ask_user rather than silently altering the goal. Full scene data is provided; moving the head adds no new information."
+        : "Perceive objects from the camera image, calibration, and sensor feedback. Any action may attach a landmarks array of {name,px:[u,v],surface_m,offset_m} (pixel origin top-left, surface_m estimated world Z, optional 3D offset_m)." +
+          (perception === "assisted"
+            ? " You may omit surface_m to sample depth directly."
+            : "") +
+          ' Optional measure:"cube" measures a tabletop cube center from px without surface_m. You may also store {name,xyz_m:[x,y,z]}. Landmarks are usable immediately in the same round, overwrite on duplicate name, and stay fixed in world coordinates.',
+      perception === "truth" &&
+        "You may store fixed reference points via landmarks:[{name,xyz_m:[x,y,z]}]. Object ids always refer to current centers; initial_xyz_m gives starting centers for relative offsets.",
+      has("move_head") &&
+        "move_head takes absolute pan_deg and tilt_deg (positive tilt looks down); duration is computed automatically.",
+      "move_tcp or retry takes arm and points. Each point specifies xyz_m:[x,y,z] or ref (home, current, previous, or a landmark), optional offset_m, arc_m, width_mm, and either duration_s or speed_m_s (or one top-level duration_s/speed_m_s). Positions refer to the gripper center. Merge consecutive waypoints (including gripper open/close) into one points array until new feedback is needed. width_mm persists as the command; gap_mm is the measured pad gap. Verify contacts==2 while carrying. If tcp_xyz_m stays above commanded_xyz_m while pressing down, you may have hit a surface. Stationary points require duration_s. both_pads_ms in recent_motion is cumulative dual-pad contact time (10 ms sampling). Unless strict timing is needed, set allow_slowdown:true at top level so segments exceeding speed limits can be automatically retimed (see last_path.timings). On rejection, inspect rejection.detail and revise. set_gripper takes width_mm and duration_s. wait holds the current command for duration_s of simulation time.",
+      robot.arms.length > 1 &&
+        !has("park_arm") &&
+        "After choosing an arm on the first move, keep using the same arm for this run.",
+      robot.shared_ik &&
+        "robot.shared_ik lists xy_m and z_m samples reachable by both arms in standard posture (kinematic reachability only, not free-space guarantee). Use a clear intermediate spot for cross-arm handovers and watch remaining_requests.",
+      has("park_arm") &&
+        "When base=home or parked=true you may choose either arm (measured_arm only indicates sensor source). Otherwise call park_arm before switching arms. Only one arm moves at a time.",
+      has("move_base") &&
+        "move_base accepts destination:'dock' or 'home' (returning home opens the gripper and parks the arm first). The first arm motion docks automatically. Optional dock_s." +
+          (has("set_posture")
+            ? " While base=home, use set_posture or specify posture on the first arm motion."
+            : ""),
+      "finish must include answer or reason reporting observed results or completion evidence, then automatically releases and returns home. Attach checks:[{object,xyz_m:[x,y,z],tolerance_m}] before moving when target placements should be verified locally after returning home. Observation-only tasks may finish directly. Use ask_user if human adjustment is required, or stop if impossible (with reason).",
+    ]
+      .filter(Boolean)
+      .join("\n");
+  }
   return [
     '你控制仿真机器人。按原始 instruction 自主定义完成标准、拆解和执行任务。每轮只返回一个扁平 JSON，如 {"action":"observe"}，action 是 robot.actions 中的字符串，勿嵌套。可附 plan、criteria 字符串记录后续步骤和可观测验收条件，勿输出思维过程。动作执行后会收到新观测。根据实际反馈决定继续、调整或重试，不能把已发命令当成已完成。坐标为米，Z 向上，桌面 z=0。每轮已提供最新观测，observe 不推进时间。recent_motion 记录已执行的动作及实测结果，duration_ms 是该段实际时长。明确要求的静止时长使用完整 wait，移动和推理时间不能计入。已满足的步骤不要重复。',
     perception === "truth"

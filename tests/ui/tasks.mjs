@@ -1,3 +1,4 @@
+import { manualClock } from "../simulation-clock.mjs";
 import { chromium } from "playwright-core";
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
@@ -14,16 +15,7 @@ p.on("pageerror", (e) => {
   errors.push(e.message);
 });
 const calls = [];
-await p.addInitScript(() => {
-  const raf = window.requestAnimationFrame.bind(window);
-  window.requestAnimationFrame = (cb) => {
-    if (cb.toString().includes("requestAnimationFrame(")) {
-      window.advanceFrame = cb;
-      return 0;
-    }
-    return raf(cb);
-  };
-});
+await p.addInitScript(manualClock);
 const click = (selector) =>
   p
     .locator(selector)
@@ -33,9 +25,9 @@ const act = (a) => click('[data-action="' + a + '"]');
 const status = () => p.locator("#status").textContent();
 const time = () => p.locator("#runtime").textContent();
 const frames = (n) =>
-  p.evaluate((n) => {
+  p.evaluate(async (n) => {
     for (let i = 0; i < n; i++)
-      window.advanceFrame(
+      await window.advanceFrame(
         performance.now() + 100000 + (window.tick = (window.tick || 0) + 160),
       );
   }, n);

@@ -1,4 +1,7 @@
-import { providers, supportsQuickVision } from "./planning/providers/index.js";
+import { SimulationClock } from "./runtime/clock.ts";
+import { sampleMotion } from "./runtime/telemetry.ts";
+import { tr, message, locale, setLocale, bindShell } from "./ui/i18n/index.js";
+import { openPlannerSettings } from "./ui/planner-settings.js";
 import { openHelp } from "./ui/help.js";
 import { perceptions } from "./planning/perception.js";
 import { Mission } from "./planning/mission.js";
@@ -14,22 +17,13 @@ import {
 } from "./simulation/exchange.js";
 import { evaluateChecks, exchangeScore } from "./simulation/scoring.js";
 import { measuredTCP } from "./simulation/motion.js";
-import {
-  defaults,
-  desktopKeys,
-  profile,
-  restoreConnections,
-  saveConnection,
-  clearConnections,
-} from "./planning/connections.js";
+import { profile, restoreConnections } from "./planning/connections.js";
 import { resourceMap } from "./simulation/resources.js";
 import { policyTypes } from "./planning/policies.js";
 import {
   observation,
   requestGoal,
   offlineAction,
-  validateConfig,
-  plannerEndpoint,
   plannerTimeoutMs,
   modes,
 } from "./planning/planner.js";
@@ -68,174 +62,31 @@ import { PathError } from "./simulation/servo.js";
 import { robots, isStation } from "./robots/catalog.js";
 import { createController } from "./robots/controller.js";
 import { world, colors } from "./ui/world.js";
+import { icons, ic, esc, btn, art as renderArt } from "./ui/icons.js";
 import {
-  LayoutDashboard,
-  Boxes,
-  Bot,
-  Workflow,
-  FlaskConical,
-  Settings2,
-  Settings,
-  FolderOpen,
-  Folder,
-  ChevronDown,
-  ChevronRight,
-  Box,
-  Camera,
-  Focus,
-  Grid2X2,
-  RotateCcw,
-  Play,
-  Pause,
-  StepForward,
-  CircleHelp,
-  Info,
-  Save,
-  Eye,
-  EyeOff,
-  Layers,
-  MousePointer2,
-  Move,
-  Plus,
-  Minus,
-  Maximize,
-  Minimize,
-  Download,
-  Check,
-  Cpu,
-  Waypoints,
-  BrainCircuit,
-  Scan,
-  SlidersHorizontal,
-  Route,
-  SquareStack,
-  Trash2,
-  X,
-  Cylinder,
-  Circle,
-  Square,
-  Clock3,
-  Activity,
-  Milestone,
-  Grip,
-  FileJson,
-  Table2,
-  ScanLine,
-  PanelLeft,
-  Target,
-  House,
-  Mountain,
-  Weight,
-  Component,
-  ArrowRightLeft,
-  PackageOpen,
-  Sun,
-  Octagon,
-  Sparkles,
-  Monitor,
-  UnfoldHorizontal,
-} from "lucide";
-const icons = {
-  dash: LayoutDashboard,
-  box: Box,
-  bot: Bot,
-  work: Workflow,
-  lab: FlaskConical,
-  sliders: Settings2,
-  settings: Settings,
-  folder: FolderOpen,
-  project: Folder,
-  down: ChevronDown,
-  right: ChevronRight,
-  cam: Camera,
-  focus: Focus,
-  grid: Grid2X2,
-  reset: RotateCcw,
-  play: Play,
-  pause: Pause,
-  step: StepForward,
-  help: CircleHelp,
-  info: Info,
-  save: Save,
-  eye: Eye,
-  hidden: EyeOff,
-  layers: Layers,
-  pointer: MousePointer2,
-  move: Move,
-  plus: Plus,
-  minus: Minus,
-  expand: Maximize,
-  shrink: Minimize,
-  sidebar: PanelLeft,
-  download: Download,
-  check: Check,
-  cpu: Cpu,
-  way: Waypoints,
-  brain: BrainCircuit,
-  scan: Scan,
-  filter: SlidersHorizontal,
-  path: Route,
-  stack: SquareStack,
-  trash: Trash2,
-  x: X,
-  can: Cylinder,
-  ball: Circle,
-  tray: PackageOpen,
-  clock: Clock3,
-  activity: Activity,
-  table: Table2,
-  boxes: Boxes,
-  target: Target,
-  scene: Component,
-  swap: ArrowRightLeft,
-  star: Sparkles,
-  monitor: Monitor,
-  disturb: UnfoldHorizontal,
-};
-function ic(k, n = 18, c = "currentColor") {
-  return (
-    '<svg width="' +
-    n +
-    '" height="' +
-    n +
-    '" viewBox="0 0 24 24" fill="none" stroke="' +
-    c +
-    '" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' +
-    icons[k][2]
-      .map(
-        ([t, a]) =>
-          "<" +
-          t +
-          " " +
-          Object.entries(a)
-            .map(([key, v]) => key + '="' + v + '"')
-            .join(" ") +
-          "/>",
-      )
-      .join("") +
-    "</svg>"
-  );
-}
-const $ = (id) => document.getElementById(id),
-  btn = (a, content, cls = "", v = "") =>
-    '<button class="' +
-    cls +
-    '" data-action="' +
-    a +
-    '" data-v="' +
-    v +
-    '">' +
-    content +
-    "</button>";
+  loadRunHistory,
+  saveRunHistory,
+  clearRunHistory,
+  UndoStack,
+} from "./ui/history.js";
+import { themePreference, applyTheme, onThemeChange } from "./ui/theme.js";
+import { createConsoleView } from "./ui/console-view.js";
+
+const $ = (id) => document.getElementById(id);
+const undoStack = new UndoStack(40);
+let logFilter = "all";
 document
   .querySelectorAll("[data-icon]")
   .forEach((b) => b.insertAdjacentHTML("afterbegin", ic(b.dataset.icon)));
+const renderShell = bindShell();
+renderShell();
+$("locale").value = locale;
 const compact = matchMedia("(max-width: 1040px)");
 const treeToggle = $("toggleTree");
 function showTree(open) {
   document.body.classList.toggle("tree-hidden", !open);
   treeToggle.setAttribute("aria-expanded", String(open));
-  treeToggle.title = open ? "收起场景树" : "显示场景树和资产库";
+  treeToggle.title = open ? tr("收起场景树") : tr("显示场景树和资产库");
 }
 showTree(!compact.matches);
 treeToggle.onclick = () =>
@@ -248,7 +99,7 @@ document.addEventListener("pointerdown", (e) => {
 const expandButton = document.querySelector("[data-action=expand]");
 function expandView(on) {
   document.body.classList.toggle("large", on);
-  expandButton.title = on ? "退出展开视口" : "展开视口";
+  expandButton.title = on ? tr("退出展开视口") : tr("展开视口");
   expandButton.setAttribute("aria-pressed", String(on));
   expandButton.innerHTML = ic(on ? "shrink" : "expand");
   treeToggle.disabled = on;
@@ -256,7 +107,7 @@ function expandView(on) {
 function foldConsole(fold) {
   $("console").classList.toggle("fold", fold);
   const toggle = document.querySelector("[data-action=fold]");
-  toggle.title = fold ? "展开面板" : "折叠面板";
+  toggle.title = fold ? tr("展开面板") : tr("折叠面板");
   toggle.setAttribute("aria-expanded", String(!fold));
   $("logs").hidden = fold;
 }
@@ -273,12 +124,16 @@ const nav = [
   ["experiments", "lab", "实验"],
   ["settings", "sliders", "配置"],
 ];
-$("rail").innerHTML = nav
-  .map(
-    ([a, i, s], n) =>
-      (n === 4 ? "<hr>" : "") + btn(a, ic(i, 21) + s, n === 0 ? "active" : ""),
-  )
-  .join("");
+function renderNav() {
+  $("rail").innerHTML = nav
+    .map(
+      ([a, i, s], n) =>
+        (n === 4 ? "<hr>" : "") +
+        btn(a, ic(i, 21) + tr(s), n === 0 ? "active" : ""),
+    )
+    .join("");
+}
+renderNav();
 const defs = [
   ["box", "方块", "orange", 0.39, 0.39],
   ["can", "圆柱", "green", 0.32, 0.42],
@@ -311,13 +166,20 @@ function sizeAdvice(o) {
     small && openingCheck(executor, small[3]).fits
       ? btn(
           "smaller",
-          "换成 " + Math.round(small[3] * 300) + " mm " + small[1],
+          tr("换成 {0} mm {1}", Math.round(small[3] * 300), tr(small[1])),
           "outline",
           o.id,
         )
-      : "请选择更小的目标或更换夹爪。";
+      : tr("请选择更小的目标或更换夹爪。");
   return (
-    `<p class="minor">夹爪最大开度 ${available} mm，目标宽 ${Math.round(o.w * 300)} mm，预留 6 mm 后需 ${required} mm。</p>` +
+    '<p class="minor">' +
+    tr(
+      "夹爪最大开度 {0} mm，目标宽 {1} mm，预留 6 mm 后需 {2} mm。",
+      available,
+      Math.round(o.w * 300),
+      required,
+    ) +
+    "</p>" +
     action
   );
 }
@@ -329,6 +191,9 @@ const names = {
   gray: "灰色",
 };
 const presets = ["桌面抓放", "仓储分拣", "基础工作台", "G2 整机工位"];
+// Protocol names stay stable across language changes, including saved scenes.
+const objectName = (o) => tr(o.name);
+const robotName = () => (activeRobot() ? r().name : tr(r().name));
 function object(type, x, z, id) {
   const [kind, n, color, w, h, d] = defs[type];
   return {
@@ -347,44 +212,7 @@ function object(type, x, z, id) {
   };
 }
 const hex = (color) => "#" + colors[color].toString(16).padStart(6, "0");
-function art(type) {
-  let [kind, n, c] = defs[type],
-    col = hex(c),
-    s = [3, 10].includes(type) ? 0.7 : [5, 11].includes(type) ? 0.43 : 1;
-  let shape =
-    kind === "ball"
-      ? '<circle cx="24" cy="22" r="16" fill="url(#ball)"/>'
-      : kind === "can"
-        ? '<path d="M9 10v22a15 7 0 0 0 30 0V10Z" fill="url(#can' +
-          type +
-          ')"/><ellipse cx="24" cy="10" rx="15" ry="7" fill="' +
-          col +
-          '"/><ellipse cx="24" cy="10" rx="15" ry="7" fill="white" opacity=".32"/>'
-        : kind === "tray"
-          ? '<path d="M2 19 24 9l22 10v8L24 38 2 27Z" fill="#525955"/><path d="M2 19 24 9l22 10-22 11Z" fill="#afb4ad"/><path d="m8 19 16-7 16 7-16 8Z" fill="#626863"/><path d="m8 19 16-4 16 4-16 8Z" fill="#8f968f"/>'
-          : '<path d="M6 11 24 3l18 8-18 9Z" fill="' +
-            col +
-            '"/><path d="M6 11 24 3l18 8-18 9Z" fill="white" opacity=".32"/><path d="M6 11v21l18 9V20L42 11v21l-18 9V20Z" fill="' +
-            col +
-            '"/><path d="M24 20v21l18-9V11Z" fill="black" opacity=".14"/>';
-  return (
-    '<svg viewBox="0 0 48 44" width="44" height="44"><defs><radialGradient id="ball" cx=".3" cy=".25" r=".79"><stop stop-color="#9cbdc8"/><stop offset="1" stop-color="#3b6377"/></radialGradient><linearGradient id="can' +
-    type +
-    '"><stop stop-color="' +
-    col +
-    '"/><stop offset=".28" stop-color="' +
-    col +
-    '" stop-opacity=".75"/><stop offset="1" stop-color="' +
-    col +
-    '"/></linearGradient></defs><ellipse cx="24" cy="36" rx="18" ry="5" fill="#dcddd6"/><g transform="translate(0 ' +
-    (1 - s) * 36 +
-    ") scale(1 " +
-    s +
-    ')">' +
-    shape +
-    "</g></svg>"
-  );
-}
+const art = (t) => renderArt(t, defs, hex);
 let type = "7",
   sceneId = 0,
   objects = [],
@@ -419,17 +247,11 @@ let w,
 let controller;
 const activeRobot = () => (type === "custom" ? custom : null);
 const bases = () => executor.map((g) => g.base);
-const esc = (x) =>
-  String(x)
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;");
 function installRobot(robot) {
   if (isStation(type)) sceneId = 0;
   releaseRobot(custom);
   custom = robot;
-  robots.custom.name = esc(robot.name.slice(0, 36));
+  robots.custom.name = robot.name.slice(0, 36);
   type = "custom";
 }
 
@@ -469,8 +291,10 @@ const step = () =>
       : t >= duration
         ? 5
         : ends.findIndex((e) => e > t) - 1;
+let activeNotice = "";
 function note(s) {
-  $("message").textContent = s.replace(/^CAPABILITY_MISSING · /, "");
+  activeNotice = s.replace(/^CAPABILITY_MISSING · /, "");
+  $("message").textContent = message(activeNotice);
   $("message").style.display = "block";
   clearTimeout(timer);
   timer = setTimeout(() => ($("message").style.display = "none"), 2100);
@@ -486,8 +310,9 @@ function stamp() {
     String(ms % 1000).padStart(3, "0")
   );
 }
-function log(s, l = "INFO") {
-  logs.push({ at: stamp(), l, s });
+const verbatimLength = Symbol("verbatimLength");
+function log(s, l = "INFO", verbatim = "") {
+  logs.push({ at: stamp(), l, s, [verbatimLength]: verbatim.length });
   renderLogs();
 }
 const cameraLogs = new WeakMap();
@@ -541,121 +366,111 @@ function cloudLogger(scope) {
   };
 }
 let visibleLogs;
-function appendLine(el, q) {
-  const line = document.createElement(q.exchange ? "summary" : "div");
-  line.className = "line";
-  const time = document.createElement("time");
-  time.textContent = q.at;
-  const tag = document.createElement("strong");
-  tag.className =
-    {
-      SYS: "sys",
-      DONE: "good",
-      WARN: "bad",
-      发送: "outgoing",
-      接收: "good",
-      异常: "bad",
-    }[q.l] || "";
-  tag.textContent = q.l;
-  const text = document.createElement("span");
-  text.textContent = q.s;
-  line.append(time, tag, text);
-  if (!q.exchange) return el.append(line);
-  const details = document.createElement("details");
-  details.className = "exchange";
-  const pre = document.createElement("pre");
-  pre.textContent = JSON.stringify(q.exchange, null, 2);
-  details.append(line);
-  if (cameraLogs.has(q.exchange)) {
-    const photo = document.createElement("img");
-    photo.src = cameraLogs.get(q.exchange);
-    photo.alt = "本轮发送给模型的相机画面";
-    photo.loading = "lazy";
-    details.append(photo);
+function logText(q) {
+  // Leave the user instruction, model reply and expanded JSON verbatim.
+  const keep = q[verbatimLength];
+  if (keep) return q.s.slice(0, keep) + message(q.s.slice(keep));
+  if (q.exchange?.direction === "send") {
+    const payload = q.exchange.message?.user ?? q.exchange.message;
+    if (payload?.feedback || payload?.rejection) return message(q.s);
   }
-  details.append(pre);
-  el.append(details);
+  if (q.exchange)
+    return q.s.replace(/^云端 · (第 \d+ 轮|预览)/, (prefix) => message(prefix));
+  if (q.s.startsWith("System 2 · "))
+    return q.s.replace(
+      /^System 2 · 离线规则 · /,
+      "System 2 · " + tr("离线规则") + " · ",
+    );
+  return message(q.s);
 }
+const consoleView = createConsoleView({
+  el: $("logs"),
+  cameraLogs,
+  logText,
+  onCopy: (ok) => note(ok ? "已复制到剪贴板" : "复制失败"),
+});
 function renderLogs() {
-  if (tab !== 0) visibleLogs = null;
-  if (tab === 3) {
-    const plot = metrics
-      .map(
-        ({ time, height }) =>
-          ((time * 600) / chartEnd()).toFixed(2) +
-          "," +
-          (73 - clamp((height * 1000) / 300, 0, 1) * 68).toFixed(1),
-      )
-      .join(" ");
-    $("logs").innerHTML =
-      '<div class="between"><b>' +
-      (session?.task ? "末端高度" : "目标离地高度") +
-      '</b><span class="mono">峰值 ' +
-      Math.round(
-        (session?.task
-          ? metrics.reduce((peak, sample) => Math.max(peak, sample.height), 0)
-          : reading?.peak || 0) * 1000,
-      ) +
-      " mm　·　μ " +
-      friction.toFixed(2) +
-      '</span></div><svg width="100%" height="76" viewBox="0 0 600 76" preserveAspectRatio="none"><path d="M0 5H600 M0 39H600 M0 73H600" stroke="#e2e3dd" stroke-dasharray="4 4"/><polyline points="' +
-      plot +
-      '" stroke="#bb5418" fill="none" stroke-width="2.5" /></svg><div class="between minor"><span>0 s</span><span>' +
-      Number(chartEnd().toFixed(3)) +
-      " s</span></div>";
-    return;
-  }
-  if (tab === 0) {
-    const el = $("logs");
-    const fresh = visibleLogs !== logs;
-    const follow =
-      fresh ||
-      (!el.querySelector("details[open]") &&
-        el.scrollHeight - el.scrollTop - el.clientHeight < 8);
-    if (fresh) {
-      visibleLogs = logs;
-      el.replaceChildren();
-    }
-    for (let i = el.childElementCount; i < logs.length; i++)
-      appendLine(el, logs[i]);
-    if (follow) el.scrollTop = el.scrollHeight;
-  } else if (tab === 1)
-    $("logs").innerHTML = (
-      whole() ? (actual()?.body || parkedPose()).slice(7) : joints
+  const g = whole()
+    ? { names: controller.station.joints, units: [] }
+    : executor[arm] || { names: [], units: [] };
+  const protoSig =
+    runID +
+    ":" +
+    events.length +
+    ":" +
+    (loop ? (loop.paused ? "lp" : playing ? "lr" : "lt") : "") +
+    ":" +
+    (stopped ? 1 : 0) +
+    ":" +
+    error +
+    ":" +
+    (complete() ? 1 : 0) +
+    ":" +
+    (playing ? 1 : 0) +
+    ":" +
+    (t > 0 ? 1 : 0) +
+    ":" +
+    arm +
+    ":" +
+    corrections;
+  consoleView.render({
+    tab,
+    logs,
+    filter: logFilter,
+    metrics,
+    chartEnd: chartEnd(),
+    session,
+    reading,
+    friction,
+    whole: whole(),
+    actualBody: actual()?.body,
+    parkedPose: parkedPose(),
+    joints,
+    jointNames: g.names,
+    jointUnits: g.units,
+    protocol,
+    protocolSig: protoSig,
+  });
+}
+function renderTiles() {
+  $("tiles").innerHTML = (whole() ? [6, 7, 8, 10, 4, 11] : [0, 1, 2, 3, 4, 5])
+    .map((i) => btn("new", art(i) + tr(defs[i][1]), "", i))
+    .join("");
+}
+function renderTabs() {
+  $("tabs").innerHTML = [
+    tr("运行日志"),
+    tr("关节状态"),
+    tr("协议消息"),
+    tr("物理数据"),
+  ]
+    .map(
+      (s, i) =>
+        '<button role="tab" aria-selected="' +
+        (tab === i) +
+        '" class="tab ' +
+        (tab === i ? "chosen" : "") +
+        '" data-action="tab" data-v="' +
+        i +
+        '">' +
+        s +
+        "</button>",
     )
-      .map((j, i) => {
-        const g = whole()
-            ? { names: controller.station.joints, units: [] }
-            : executor[arm],
-          slide = g.units[i] === "m",
-          v = j * (slide ? 1000 : 180 / Math.PI);
-        return (
-          '<div class="angle"><span>' +
-          esc(g.names[i]) +
-          '</span><progress value="' +
-          clamp(slide ? v : v + 180, 0, 360) +
-          '" max="360"></progress><span class="mono">' +
-          v.toFixed(2) +
-          (slide ? " mm" : "°") +
-          "</span></div>"
-        );
-      })
-      .join("");
-  else
-    (($("logs").innerHTML = "<pre></pre>"),
-      ($("logs").firstChild.textContent = JSON.stringify(protocol(), null, 2)));
+    .join("");
+  if ($("logFilter")) $("logFilter").hidden = tab !== 0;
+  if ($("clearLogs")) $("clearLogs").hidden = tab !== 0;
 }
 function setTab(n) {
   foldConsole(false);
   tab = n;
-  $("tabs").innerHTML = ["运行日志", "关节状态", "协议消息", "物理数据"]
-    .map((s, i) => btn("tab", s, "tab " + (n === i ? "chosen" : ""), i))
-    .join("");
+  renderTabs();
   renderLogs();
 }
 function tree() {
   const row = (id, icon, name, sub = false, col, group = false, last = false) =>
-    '<div tabindex="0" class="row ' +
+    '<div role="treeitem" aria-selected="' +
+    (choice === id) +
+    '" tabindex="0" class="row ' +
     (sub ? "sub " : "") +
     (choice === id ? "active " : "") +
     (last ? "last " : "") +
@@ -666,7 +481,7 @@ function tree() {
     (group ? ic(collapsed.has(id) ? "right" : "down", 14) : "") +
     ic(icon, 16, col) +
     "<b>" +
-    name +
+    esc(name) +
     "</b>" +
     (group
       ? ""
@@ -682,25 +497,28 @@ function tree() {
           )
           .join(""));
   $("tree").innerHTML =
-    category("robots", "bot", "机器人", [
+    category("robots", "bot", tr("机器人"), [
       [
         "robot",
         "bot",
-        r().code + " " + (r().arms?.length > 1 ? "双臂" : r().name),
+        r().code + " " + (r().arms?.length > 1 ? tr("双臂") : robotName()),
       ],
     ]) +
-    category("environment", "layers", "环境", [["table", "table", "实验台"]]) +
+    category("environment", "layers", tr("环境"), [
+      ["table", "table", tr("实验台")],
+    ]) +
     category(
       "objects",
       "box",
-      "物体 (" + objects.length + ")",
-      objects.map((o) => [o.id, o.kind, o.name, hex(o.color)]),
+      tr("物体 ({0})", objects.length),
+      objects.map((o) => [o.id, o.kind, objectName(o), hex(o.color)]),
     );
   for (const row of $("tree").querySelectorAll(".row")) {
     const name = row.querySelector("b").textContent;
     row.title = name;
     const eye = row.querySelector("button");
-    if (eye) eye.title = (hidden.has(row.dataset.v) ? "显示" : "隐藏") + name;
+    if (eye)
+      eye.title = (hidden.has(row.dataset.v) ? tr("显示") : tr("隐藏")) + name;
     if (
       collapsed.has(row.dataset.v) ||
       ["robots", "environment", "objects"].includes(row.dataset.v)
@@ -708,20 +526,20 @@ function tree() {
       row.setAttribute("aria-expanded", String(!collapsed.has(row.dataset.v)));
   }
   $("project").innerHTML =
-    ic("project", 17) + presets[sceneId] + ic("down", 14);
+    ic("project", 17) + tr(presets[sceneId]) + ic("down", 14);
   $("footRobot").textContent =
-    r().code + " · " + (activeRobot()?.name || r().name);
+    r().code + " · " + (activeRobot()?.name || robotName());
 }
 const whole = () => isStation(type);
 let collisionView = false;
 let initialState = [],
   jog = null;
 const cameraNames = () => [
-  "自由视角",
-  "俯视图",
-  "正视图",
-  "侧视图",
-  ...(whole() ? ["头部相机"] : []),
+  tr("自由视角"),
+  tr("俯视图"),
+  tr("正视图"),
+  tr("侧视图"),
+  ...(whole() ? [tr("头部相机")] : []),
 ];
 const armName = () => (arm === 0 ? "左臂" : "右臂");
 const actual = () => jog?.reading?.whole || reading?.whole;
@@ -731,54 +549,78 @@ function statusStrip() {
     base = s?.base_xyz_m;
   if ($("g2status"))
     $("g2status").textContent = base
-      ? "行进 " +
-        Math.round((controller.station.startY - base[1]) * 1000) +
-        " mm  ·  接地 " +
-        s.wheels +
-        "/4  ·  " +
-        (jog ? "整机试动" : armName())
-      : "四轮转向  ·  2 × 7 轴  ·  " + armName();
+      ? tr(
+          "行进 {0} mm  ·  接地 {1}/4  ·  {2}",
+          Math.round((controller.station.startY - base[1]) * 1000),
+          s.wheels,
+          jog ? tr("整机试动") : tr(armName()),
+        )
+      : tr("四轮转向  ·  2 × 7 轴  ·  {0}", tr(armName()));
   if ($("g2pose")) {
     const q = s?.body || parkedPose();
-    $("g2pose").innerHTML = [
+    const entries = [
       [
-        "底盘 X / Y",
+        tr("底盘 X / Y"),
         Math.round(q[0] * 1000) + " / " + Math.round(-q[2] * 1000) + " mm",
       ],
-      ["车轮接地", s ? s.wheels + " / 4" : "待启动"],
-      ...controller.readouts(q),
-    ]
-      .map(
-        ([k, v]) =>
-          '<div class="between"><span>' + k + "</span><b>" + v + "</b></div>",
-      )
-      .join("");
+      [tr("车轮接地"), s ? s.wheels + " / 4" : tr("待启动")],
+      ...controller.readouts(q).map(([k, v]) => [tr(k), v]),
+    ];
+    const box = $("g2pose");
+    if (box.childElementCount !== entries.length) {
+      box.innerHTML = entries
+        .map(
+          ([k, v]) =>
+            '<div class="between"><span>' +
+            esc(k) +
+            "</span><b>" +
+            esc(v) +
+            "</b></div>",
+        )
+        .join("");
+    } else {
+      for (let i = 0; i < entries.length; i++) {
+        const row = box.children[i];
+        if (row.firstChild.textContent !== entries[i][0])
+          row.firstChild.textContent = entries[i][0];
+        if (row.lastChild.textContent !== entries[i][1])
+          row.lastChild.textContent = entries[i][1];
+      }
+    }
   }
 }
 function bodyPanel() {
   const source = controller.station.source;
   $("panel").innerHTML =
-    '<div class="pad wholePanel"><div class="between"><h3>智元 G2</h3><span class="pill">整机仿真</span></div>' +
+    '<div class="pad wholePanel"><div class="between"><h3>' +
+    tr("智元 G2") +
+    '</h3><span class="pill">' +
+    tr("整机仿真") +
+    "</span></div>" +
     `<section class="sourceCard">
       <div class="between"><b>G2.urdf</b><span>${source.mass_kg.toFixed(2)} kg</span></div>
-      <div class="minor">${source.links} 连杆 · ${source.moving} 活动关节 · ${source.collision_count} 碰撞体</div>
+      <div class="minor">${source.links} ${tr("连杆")} · ${source.moving} ${tr("活动关节")} · ${source.collision_count} ${tr("碰撞体")}</div>
       <div class="model-actions">
-        ${btn("collision", ic("boxes", 14) + '<span id="toggleText">' + (collisionView ? "显示外观" : "显示碰撞体") + "</span>")}
-        ${btn("sourceInfo", ic("info", 14) + "模型详情")}
+        ${btn("collision", ic("boxes", 14) + '<span id="toggleText">' + (collisionView ? tr("显示外观") : tr("显示碰撞体")) + "</span>")}
+        ${btn("sourceInfo", ic("info", 14) + tr("模型详情"))}
       </div>
     </section><div id="g2pose"></div>` +
     btn(
       "camera",
-      ic("cam", 15) + (view === 4 ? "返回整机视角" : "头部相机"),
+      ic("cam", 15) + (view === 4 ? tr("返回整机视角") : tr("头部相机")),
       "outline",
       view === 4 ? 0 : 4,
     ) +
     (jog
-      ? btn("endJog", "退出试动并复位", "outline danger") +
+      ? btn("endJog", tr("退出试动并复位"), "outline danger") +
         '<div id="sliders"></div>'
-      : btn("jog", "整机试动 · 底盘与关节", "outline") +
-        '<p class="minor">试动会重置本轮</p>' +
-        "<h3>执行资源</h3>" +
+      : btn("jog", tr("整机试动 · 底盘与关节"), "outline") +
+        '<p class="minor">' +
+        tr("试动会重置本轮") +
+        "</p>" +
+        "<h3>" +
+        tr("执行资源") +
+        "</h3>" +
         resourceMap(executor)
           .map(
             (x) =>
@@ -799,7 +641,7 @@ function bodyPanel() {
         value = document.createElement("b"),
         input = document.createElement("input");
       label.className = "between";
-      label.textContent = c.label;
+      label.textContent = tr(c.label);
       label.append(value);
       input.type = "range";
       input.min = c.min;
@@ -825,7 +667,7 @@ function startJog() {
     time: 0,
     sim: createPlant(mj, { objects, friction, home: group.home, group }),
   };
-  $("status").textContent = "整机试动";
+  $("status").textContent = tr("整机试动");
   setTab(1);
   bodyPanel();
 }
@@ -868,16 +710,33 @@ function interruptPath(label) {
 }
 
 function actionStatus() {
-  if (session?.returning) return "回位";
-  if (session?.rejection && loop) return "等待重规划";
-  if (session?.swap) return "离线搬运";
-  if (connection.mode === "local") return "离线抓放";
-  if (loop?.paused) return "已暂停";
-  return playing ? (labels[loop?.history.at(-1)?.action] ?? "执行中") : "待命";
+  if (session?.returning) return tr("回位");
+  if (session?.rejection && loop) return tr("等待重规划");
+  if (session?.swap) return tr("离线搬运");
+  if (connection.mode === "local") return tr("离线抓放");
+  if (loop?.paused) return tr("已暂停");
+  return playing
+    ? (tr(labels[loop?.history.at(-1)?.action]) ?? tr("执行中"))
+    : tr("待命");
 }
 function panel() {
-  $("rightTabs").innerHTML = ["任务执行", "属性", ...(whole() ? ["整机"] : [])]
-    .map((s, i) => btn("panel", s, "tab " + (right === i ? "chosen" : ""), i))
+  $("rightTabs").innerHTML = [
+    tr("任务执行"),
+    tr("属性"),
+    ...(whole() ? [tr("整机")] : []),
+  ]
+    .map(
+      (s, i) =>
+        '<button role="tab" aria-selected="' +
+        (right === i) +
+        '" class="tab ' +
+        (right === i ? "chosen" : "") +
+        '" data-action="panel" data-v="' +
+        i +
+        '">' +
+        s +
+        "</button>",
+    )
     .join("");
   if (loop) $("rightTabs").children[1].disabled = true;
   if (right === 2 && whole()) {
@@ -892,91 +751,143 @@ function panel() {
     const o = find(choice);
     $("panel").innerHTML =
       '<div class="pad"><h3>' +
-      (o
-        ? o.name
-        : choice === "table"
-          ? "实验台"
-          : r().code + " · " + r().name) +
+      esc(
+        o
+          ? objectName(o)
+          : choice === "table"
+            ? tr("实验台")
+            : r().code + " · " + robotName(),
+      ) +
       "</h3>" +
       (o
         ? ["x", "z"]
-            .map(
-              (a, i) =>
-                '<label class="between">' +
+            .map((a, i) => {
+              const mm = Math.round(o[a] * (i ? -300 : 300));
+              const min = i ? -360 : -585;
+              const max = i ? 360 : 585;
+              return (
+                '<label class="between axisRow"><span>' +
                 (i ? "Y" : "X") +
-                ' 轴 <b id="v' +
-                a +
-                '">' +
-                Math.round(o[a] * (i ? -300 : 300)) +
-                ' mm</b></label><input type="range" data-axis="' +
+                " " +
+                tr("轴") +
+                '</span><span class="axisInput"><input type="number" data-axis-num="' +
                 a +
                 '" min="' +
-                (i ? -360 : -585) +
+                min +
                 '" max="' +
-                (i ? 360 : 585) +
+                max +
+                '" step="1" value="' +
+                mm +
+                '" aria-label="' +
+                (i ? "Y" : "X") +
+                ' mm"><b id="v' +
+                a +
+                '">' +
+                mm +
+                ' mm</b></span></label><input type="range" data-axis="' +
+                a +
+                '" min="' +
+                min +
+                '" max="' +
+                max +
                 '" value="' +
-                Math.round(o[a] * (i ? -300 : 300)) +
-                '">',
-            )
+                mm +
+                '">'
+              );
+            })
             .join("") +
-          "<label>尺寸（长 × 宽 × 高）</label>" +
+          "<label>" +
+          tr("尺寸（长 × 宽 × 高）") +
+          "</label>" +
           [o.w, o.d, o.h].map((x) => Math.round(x * 300)).join(" × ") +
           " mm" +
+          (o.kind !== "tray"
+            ? '<label for="objMass">' +
+              tr("质量（克）") +
+              '</label><input type="number" id="objMass" data-prop="mass" min="20" max="1000" step="10" value="' +
+              Math.round((o.mass ?? 0.12) * 1000) +
+              '"><label>' +
+              tr("颜色") +
+              '</label><div class="swatches">' +
+              Object.keys(names)
+                .map(
+                  (col) =>
+                    '<button type="button" class="swatchBtn swatch-' +
+                    col +
+                    (o.color === col ? " active" : "") +
+                    '" data-action="objColor" data-v="' +
+                    col +
+                    '" title="' +
+                    tr(names[col]) +
+                    '" aria-label="' +
+                    tr(names[col]) +
+                    '" aria-pressed="' +
+                    (o.color === col) +
+                    '"></button>',
+                )
+                .join("") +
+              "</div>"
+            : "") +
           (connection.mode === "local"
             ? sizeAdvice(o) +
               btn(
                 "assign",
                 ic("target", 16) +
-                  (o.kind === "tray" ? "设为放置托盘" : "设为抓取目标"),
+                  (o.kind === "tray" ? tr("设为放置托盘") : tr("设为抓取目标")),
                 "outline",
               )
             : "") +
-          btn("delete", ic("trash", 16) + "删除物体", "outline danger")
+          btn("delete", ic("trash", 16) + tr("删除物体"), "outline danger")
         : choice === "table"
-          ? "<p>尺寸 1290 × 834 mm</p>" + btn("scenes", "切换场景", "outline")
+          ? "<p>" +
+            tr("尺寸 1290 × 834 mm") +
+            "</p>" +
+            btn("scenes", tr("切换场景"), "outline")
           : (whole()
-              ? "<p>四轮移动底盘 · 双臂双夹爪</p>" +
-                btn("panel", "查看整机状态", "outline", 2)
-              : "<p>固定基座 · 平行夹爪</p>") +
-            btn("robot", ic("swap") + "切换构型", "outline") +
-            btn("objects", "场景物体", "outline")) +
+              ? "<p>" +
+                tr("四轮移动底盘 · 双臂双夹爪") +
+                "</p>" +
+                btn("panel", tr("查看整机状态"), "outline", 2)
+              : "<p>" + tr("固定基座 · 平行夹爪") + "</p>") +
+            btn("robot", ic("swap") + tr("切换构型"), "outline") +
+            btn("objects", tr("场景物体"), "outline")) +
       "</div>";
     return;
   }
   const state = loop
     ? loop.paused
-      ? "已暂停"
+      ? tr("已暂停")
       : playing
-        ? "闭环执行"
-        : "决策中"
+        ? tr("闭环执行")
+        : tr("决策中")
     : stopped
-      ? "已终止"
+      ? tr("已终止")
       : error
-        ? "异常"
+        ? tr("异常")
         : complete()
-          ? "已完成"
+          ? tr("已完成")
           : playing
-            ? "执行中"
+            ? tr("执行中")
             : t
-              ? "已暂停"
-              : "待执行";
+              ? tr("已暂停")
+              : tr("待执行");
   const current = step();
   const phaseLabel =
     loop?.paused || (t && !playing && !loop && !error)
-      ? "已暂停"
+      ? tr("已暂停")
       : loop && !playing
         ? loop.dragging
-          ? "调整中"
+          ? tr("调整中")
           : loop.notice
-            ? "待重试"
-            : "决策中"
+            ? tr("待重试")
+            : tr("决策中")
         : stopped
-          ? "已终止"
+          ? tr("已终止")
           : error
-            ? "已中止"
+            ? tr("已中止")
             : playing
-              ? "执行中"
-              : "待开始";
+              ? tr("执行中")
+              : tr("待开始");
   const sys = (n, s, v) =>
     '<div class="system" title="System ' +
     n +
@@ -1002,10 +913,10 @@ function panel() {
   $("panel").innerHTML =
     '<div class="pad objective"><div class="between"><h3>' +
     (session?.swap
-      ? "交换位置"
+      ? tr("交换位置")
       : connection.mode !== "local"
-        ? "自主任务"
-        : "抓放任务") +
+        ? tr("自主任务")
+        : tr("抓放任务")) +
     '</h3><span class="pill ' +
     (error && !loop
       ? "fail"
@@ -1023,22 +934,20 @@ function panel() {
           perceptionLabel() +
             (connection.model ? " · " + connection.model : ""),
         ) +
-        " · 第 " +
-        loop.round +
-        " 轮 · 尝试 " +
-        loop.attempt +
-        (loop.notice ? "<br>" + esc(loop.notice) : "") +
+        " · " +
+        tr("第 {0} 轮 · 尝试 {1}", loop.round, loop.attempt) +
+        (loop.notice ? "<br>" + esc(message(loop.notice)) : "") +
         "</div>"
       : error
         ? '<div class="loop-info issue">' +
-          esc(error) +
+          esc(message(error)) +
           "</div>" +
           (connection.mode === "local" ? sizeAdvice(target()) : "")
         : session?.task?.answer
           ? '<div class="loop-info">' +
             esc(session.task.answer) +
             "<br>" +
-            (session.task.results ? "位置验收通过" : "模型确认完成") +
+            (session.task.results ? tr("位置验收通过") : tr("模型确认完成")) +
             "</div>"
           : connection.mode === "local"
             ? sizeAdvice(target())
@@ -1047,16 +956,22 @@ function panel() {
       ? ""
       : btn(
           "language",
-          ic("brain", 17) + "输入指令" + ic("right", 15),
+          ic("brain", 17) + tr("输入指令") + ic("right", 15),
           "command",
         )) +
-    '</div><div class="pad progress"><div class="between"><h3>执行进度</h3>' +
-    '<span class="minor path-total" title="累计路径时长，不含规划等待">共 ' +
-    total.toFixed(2) +
-    ' s</span><span class="minor">' +
+    '</div><div class="pad progress"><div class="between"><h3>' +
+    tr("执行进度") +
+    "</h3>" +
+    '<span class="minor path-total" title="' +
+    tr("累计路径时长，不含规划等待") +
+    '">' +
+    tr("共 {0} s", total.toFixed(2)) +
+    '</span><span class="minor">' +
     (pathsOnly
-      ? pathSteps.length +
-        ' 段路径</span></div><div id="pathHistory" class="steps" role="region" aria-label="规划历史" tabindex="0">' +
+      ? tr("{0} 段路径", pathSteps.length) +
+        '</span></div><div id="pathHistory" class="steps" role="region" aria-label="' +
+        tr("规划历史") +
+        '" tabindex="0">' +
         (pathSteps.length
           ? pathSteps
               .map(
@@ -1066,18 +981,20 @@ function panel() {
                   '"><em>' +
                   (i + 1) +
                   "</em>" +
-                  esc(v.name) +
+                  esc(message(v.name)) +
                   "</div>",
               )
               .join("")
           : '<p class="minor">' +
             (complete()
-              ? "本次无需移动末端"
+              ? tr("本次无需移动末端")
               : loop
-                ? "等待模型规划路径"
-                : "暂无路径") +
+                ? tr("等待模型规划路径")
+                : tr("暂无路径")) +
             "</p>")
-      : (current === 6 && error ? "未通过验收" : current + " / 6 已完成") +
+      : (current === 6 && error
+          ? tr("未通过验收")
+          : tr("{0} / 6 已完成", current)) +
         '</span></div><div class="steps">' +
         stages
           .map((name, i) => {
@@ -1094,7 +1011,7 @@ function panel() {
               "><em>" +
               (failed ? ic("x", 14) : done ? ic("check", 14) : i + 1) +
               "</em>" +
-              name +
+              tr(name) +
               (active ? "<small>" + phaseLabel + "</small>" : "") +
               "</div>"
             );
@@ -1109,29 +1026,35 @@ function panel() {
           2,
         )
       : "") +
-    btn("disturb", ic("disturb", 16) + "扰动目标 · 5 cm", "outline") +
-    '</div><div class="pad" id="systems"><div class="between"><h3>系统状态</h3>' +
-    (loop ? "" : btn("plannerSettings", ic("sliders", 16) + "配置服务")) +
+    btn("disturb", ic("disturb", 16) + tr("扰动目标 · 5 cm"), "outline") +
+    '</div><div class="pad" id="systems"><div class="between"><h3>' +
+    tr("系统状态") +
+    "</h3>" +
+    (loop ? "" : btn("plannerSettings", ic("sliders", 16) + tr("配置服务"))) +
     "</div>" +
     sys(
       2,
-      "任务规划",
+      tr("任务规划"),
       esc(
         issued?.model ||
-          modes[issued?.planner] ||
+          tr(modes[issued?.planner]) ||
           connection.model ||
-          modes[connection.mode],
+          tr(modes[connection.mode]),
       ),
     ) +
-    sys(1, "动作执行", actionStatus()) +
+    sys(1, tr("动作执行"), actionStatus()) +
     sys(
       0,
-      whole() ? "整机伺服" : activeRobot() ? "关节位置伺服" : "运动控制",
       whole()
-        ? armName() + " · " + executor[arm].names.length + " 轴"
+        ? tr("整机伺服")
+        : activeRobot()
+          ? tr("关节位置伺服")
+          : tr("运动控制"),
+      whole()
+        ? tr(armName()) + " · " + tr("{0} 轴", executor[arm].names.length)
         : executor.length > 1
-          ? (arm ? "右臂" : "左臂") + " · IK"
-          : r().name,
+          ? (arm ? tr("右臂") : tr("左臂")) + " · IK"
+          : robotName(),
     ) +
     "</div>";
   const paths = $("pathHistory");
@@ -1153,52 +1076,74 @@ function shouldPlan() {
 function chrome() {
   $("play").innerHTML =
     ic(playing ? "pause" : "play", 15) +
-    (playing ? "暂停" : complete() ? "重播" : t && !error ? "继续" : "运行");
-  if (shouldPlan()) $("play").innerHTML = ic("play", 15) + "闭环运行";
+    (playing
+      ? tr("暂停")
+      : complete()
+        ? tr("重播")
+        : t && !error
+          ? tr("继续")
+          : tr("运行"));
+  if (shouldPlan()) $("play").innerHTML = ic("play", 15) + tr("闭环运行");
   $("speed").value = String(speed);
   $("play").title = loop
-    ? "暂停或继续闭环（空格）"
+    ? tr("暂停或继续闭环（空格）")
     : shouldPlan()
-      ? perceptionLabel() + " · 开始多轮闭环（空格）"
-      : "运行或暂停当前任务（空格）";
+      ? perceptionLabel() + " · " + tr("开始多轮闭环（空格）")
+      : tr("运行或暂停当前任务（空格）");
   $("status").textContent = error
-    ? "任务中止"
+    ? tr("任务中止")
     : playing
-      ? "仿真运行中"
+      ? tr("仿真运行中")
       : complete()
-        ? "任务完成"
+        ? tr("任务完成")
         : t
-          ? "仿真暂停"
-          : "仿真就绪";
+          ? tr("仿真暂停")
+          : tr("仿真就绪");
   $("terminate").hidden = !loop;
   document.querySelector("[data-action=step]").hidden =
     connection.mode !== "local" || !!loop || !!session?.swap;
   if (loop) {
     $("play").innerHTML = loop.paused
-      ? ic("play", 15) + "继续"
-      : ic("pause", 15) + "暂停";
+      ? ic("play", 15) + tr("继续")
+      : ic("pause", 15) + tr("暂停");
     $("status").textContent = loop.paused
-      ? "闭环已暂停"
+      ? tr("闭环已暂停")
       : loop.notice
-        ? "等待重试"
+        ? tr("等待重试")
         : playing
           ? session?.returning
-            ? "回到初始位姿"
+            ? tr("回到初始位姿")
             : session?.scan
-              ? "转头观察中"
-              : "闭环执行中"
+              ? tr("转头观察中")
+              : tr("闭环执行中")
           : loop.dragging
-            ? "等待松开目标"
-            : "第 " + loop.round + " 轮决策中";
-  } else if (stopped) $("status").textContent = "已终止";
+            ? tr("等待松开目标")
+            : tr("第 {0} 轮决策中", loop.round);
+  } else if (stopped) $("status").textContent = tr("已终止");
   $("status").className =
     error && !loop
       ? "failure"
       : (loop && !playing) || (!playing && t > 0 && !complete())
         ? "waiting"
         : "";
+  updateFooterMode();
   panel();
   if (tab === 2) renderLogs();
+}
+function updateFooterMode() {
+  const el = $("footMode");
+  if (!el) return;
+  const label =
+    connection.mode === "local"
+      ? tr("本地运行")
+      : tr("云端") + " · " + tr(modes[connection.mode] || connection.mode);
+  const textNode = [...el.childNodes].find((n) => n.nodeType === 3);
+  if (textNode) {
+    if (textNode.data !== label) textNode.data = label;
+  } else {
+    el.append(document.createTextNode(label));
+  }
+  el.classList.toggle("remote", connection.mode !== "local");
 }
 const pos = (x, y, z) => ({ x, y, z }),
   home = (i) => executor[i].home;
@@ -1273,9 +1218,9 @@ function pickSpot(o, dest) {
 
 function offerPickSpot(container, o, dest) {
   const spot = pickSpot(o, dest);
-  container.textContent = "当前布局下双臂都无法按限速完成接近动作。";
+  container.textContent = tr("当前布局下双臂都无法按限速完成接近动作。");
   if (!spot) {
-    container.textContent += "请将目标移近机械臂，或调整托盘位置。";
+    container.textContent += tr("请将目标移近机械臂，或调整托盘位置。");
     return;
   }
   const [x, z] = spot;
@@ -1283,10 +1228,18 @@ function offerPickSpot(container, o, dest) {
   move.className = "outline";
   move.id = "moveTarget";
   container.append(
-    `建议将${o.name} #${o.id} 移至 X ${Math.round(x * 300)} mm、Y ${Math.round(-z * 300)} mm。已验证到托盘 #${dest.id} 的路径。`,
+    tr(
+      "建议将{0} 移至 X {1} mm、Y {2} mm。已验证到托盘 {3} 的路径。",
+      objectName(o) + " #" + o.id,
+      Math.round(x * 300),
+      Math.round(-z * 300),
+      "#" + dest.id,
+    ),
   );
   const resume = loop;
-  move.textContent = resume ? "移动目标并继续闭环" : "移动目标并应用任务";
+  move.textContent = resume
+    ? tr("移动目标并继续闭环")
+    : tr("移动目标并应用任务");
   move.onclick = () => {
     if (!modal.open || !move.isConnected) return;
     modal.close();
@@ -1354,13 +1307,44 @@ function placement(offerMove = false) {
       offerMove &&
       !loop?.remote
     ) {
-      show("抓取路径不可用", '<div id="pathAdvice"></div>');
+      show(tr("抓取路径不可用"), '<div id="pathAdvice"></div>');
       offerPickSpot($("pathAdvice"), target(), tray());
     }
     return e.message;
   }
 }
 let replan = null;
+let meterState = null;
+function meter() {
+  const el = $("meter");
+  const isTask = !!session?.task;
+  const modeKey = locale + ":" + (isTask ? "t" : "o");
+  if (!meterState || meterState.key !== modeKey) {
+    el.innerHTML =
+      ic("activity", 15) +
+      "<span>" +
+      tr("指垫接触") +
+      " <b></b></span><i></i><span>" +
+      (isTask ? tr("夹爪开度") : tr("高度")) +
+      " <b></b></span><i></i><span>μ <b></b></span>";
+    const bs = el.querySelectorAll("b");
+    meterState = { key: modeKey, c: bs[0], h: bs[1], f: bs[2] };
+  }
+  const contacts = (isTask ? reading?.fingerContacts : reading?.contacts) || 0;
+  const cText = contacts + "/2";
+  const hText =
+    Math.round(
+      isTask
+        ? (reading?.width ?? executor[arm].opening / 0.3) * 300
+        : (reading?.height || 0) * 1000,
+    ) + " mm";
+  const fText = friction.toFixed(2);
+  if (meterState.c.textContent !== cText) meterState.c.textContent = cText;
+  if (meterState.h.textContent !== hText) meterState.h.textContent = hText;
+  if (meterState.f.textContent !== fText) meterState.f.textContent = fText;
+  el.classList.toggle("holding", contacts === 2);
+  el.classList.toggle("slip", friction < 0.1);
+}
 function update() {
   const o = target(),
     d = tray(),
@@ -1368,66 +1352,22 @@ function update() {
   let p = home(arm),
     width = 0.46;
   if (t > 0 && !error && sim) {
-    // A frame just short of a sample boundary may round up to it in the
-    // 2 ms solver. Resume at the first sample not yet recorded.
-    const tick0 = metrics.length + 1;
-    for (let k = tick0; k <= Math.floor(t * 20 + 1e-6); k++) {
-      const sample = sim.advance(k / 20, motion);
-      if (sample.fault) {
-        reading = sample;
-        throw Error(sample.fault);
-      }
-      metrics.push({
-        time: sample.time,
-        height: session?.task
-          ? measuredTCP(executor[arm], sample)[2]
-          : sample.height,
-        contacts: session?.task ? sample.fingerContacts : sample.contacts,
-        width: sample.width * 0.3,
-        actual_xyz_m: [sample.p.x * 0.3, -sample.p.z * 0.3, sample.p.y * 0.3],
-        // Object centres in the same Z-up frame as the planner observation.
-        object_xyz_m: Object.fromEntries(
-          objects
-            .filter((item) => item.kind !== "tray")
-            .map((item) => [
-              item.id,
-              [item.x * 0.3, -item.z * 0.3, (item.y + item.h / 2) * 0.3],
-            ]),
-        ),
-        whole: sample.whole,
-        joint_feedback: sample.whole
-          ? sample.q
-          : sample.q
-            ? activeRobot().feedback(sample.q)
-            : undefined,
-        joint_setpoint: motion(sample.time).q,
-      });
-    }
-    reading = sim.advance(t, motion);
+    reading = sampleMotion({
+      sim,
+      command: motion,
+      until: t,
+      objects,
+      metrics,
+      tcpHeight: session?.task
+        ? (sample) => measuredTCP(executor[arm], sample)[2]
+        : undefined,
+      feedback: (q) => activeRobot().feedback(q),
+    });
     if (reading.fault) throw Error(reading.fault);
     p = reading.p;
     width = reading.width;
   }
-  $("meter").innerHTML =
-    ic("activity", 15) +
-    "<span>指垫接触 <b>" +
-    ((session?.task ? reading?.fingerContacts : reading?.contacts) || 0) +
-    "/2</b></span><i></i><span>" +
-    (session?.task ? "夹爪开度" : "高度") +
-    " <b>" +
-    Math.round(
-      session?.task
-        ? (reading?.width ?? executor[arm].opening / 0.3) * 300
-        : (reading?.height || 0) * 1000,
-    ) +
-    " mm</b></span><i></i><span>μ <b>" +
-    friction.toFixed(2) +
-    "</b></span>";
-  $("meter").classList.toggle(
-    "holding",
-    (session?.task ? reading?.fingerContacts : reading?.contacts) === 2,
-  );
-  $("meter").classList.toggle("slip", friction < 0.1);
+  meter();
   if ($("panel").querySelector("[data-action=disturb]"))
     $("panel").querySelector("[data-action=disturb]").disabled = !canDisturb();
   if (whole()) {
@@ -1507,6 +1447,7 @@ function update() {
 function recordResult(o) {
   history.unshift({
     robot: r().name,
+    instruction: !!session?.task?.instruction && !session?.swap?.score,
     task: session?.swap?.score
       ? session.swap.score.matches.map((item) => item.name).join(" ⇄ ")
       : (session?.task?.instruction ?? o?.name),
@@ -1540,27 +1481,64 @@ function saveDisplay() {
   }
 }
 function saveHistory() {
-  try {
-    localStorage.setItem(
-      "el-physics-runs",
-      JSON.stringify(history.slice(0, 100)),
-    );
-  } catch {}
+  saveRunHistory(history);
 }
-try {
-  const saved = JSON.parse(localStorage.getItem("el-physics-runs") || "[]");
-  if (Array.isArray(saved))
-    history = saved
-      .filter(
-        (h) =>
-          h &&
-          [h.robot, h.task, h.at, h.result].every(
-            (v) => typeof v === "string" && !/[<>]/.test(v),
-          ) &&
-          [h.corrections, h.peak, h.friction].every(Number.isFinite),
-      )
-      .slice(0, 100);
-} catch {}
+history = loadRunHistory();
+function captureSceneSnapshot() {
+  return {
+    friction,
+    targetId,
+    trayId,
+    serial,
+    objects: objects.map((o) => ({
+      id: o.id,
+      type: o.type,
+      color: o.color,
+      mass: o.mass,
+      x0: o.x0,
+      z0: o.z0,
+    })),
+  };
+}
+function pushUndo() {
+  if (!loop && !jog && !t) undoStack.push(captureSceneSnapshot());
+}
+function applySceneSnapshot(snap) {
+  if (!snap) return;
+  friction = snap.friction;
+  targetId = snap.targetId;
+  trayId = snap.trayId;
+  serial = Math.max(serial, snap.serial || 0);
+  objects = snap.objects.map((s) => {
+    const o = object(s.type, s.x0, s.z0, s.id);
+    if (s.color && Object.hasOwn(names, s.color)) {
+      o.color = s.color;
+      o.name = names[s.color] + defs[s.type][1];
+    }
+    if (Number.isFinite(s.mass)) o.mass = s.mass;
+    o.x0 = s.x0;
+    o.z0 = s.z0;
+    return o;
+  });
+  issued = null;
+  draft = "";
+  w.rebuild(objects);
+  choice = null;
+  right = 0;
+  reset();
+}
+function hasOverlap(o) {
+  return (
+    objects.some(
+      (j) =>
+        j.id !== o.id &&
+        Math.abs(o.x - j.x) < (o.w + j.w) / 2 &&
+        Math.abs(o.z - j.z) < (o.d + j.d) / 2,
+    ) ||
+    bases().some((b) => Math.hypot(o.x - b[0], o.z - b[1]) < 0.48 + o.w / 2)
+  );
+}
+let dragSnapshotTaken = false;
 // Restoring a run preserves the layout edited before play, but rolls back live disturbances.
 function reset(priorMessages = [], deferPlan = false) {
   session = null;
@@ -1627,9 +1605,7 @@ function build() {
   stages[0] = whole() ? "底盘停靠与躯干调姿" : "定位目标";
   view = 0;
   states();
-  $("tiles").innerHTML = (whole() ? [6, 7, 8, 10, 4, 11] : [0, 1, 2, 3, 4, 5])
-    .map((i) => btn("new", art(i) + defs[i][1], "", i))
-    .join("");
+  renderTiles();
   w.buildRobot(type, activeRobot());
   w.fit();
   w.rebuild(objects);
@@ -1756,6 +1732,10 @@ function relocate(o, x, z, dragging = false) {
     return;
   }
 
+  if (!t && dragging && !dragSnapshotTaken) {
+    pushUndo();
+    dragSnapshotTaken = true;
+  }
   x = clamp(x, -2.11 + o.w / 2, 2.11 - o.w / 2);
   z = clamp(z, -1.35 + o.d / 2, 1.35 - o.d / 2);
   o.x = x;
@@ -1763,6 +1743,7 @@ function relocate(o, x, z, dragging = false) {
   if (!t) {
     o.x0 = x;
     o.z0 = z;
+    w.setOverlap(hasOverlap(o));
     if (session?.task) {
       session.task.invalidateLandmarks();
       session.initial = liveObservation(objects, true);
@@ -1811,10 +1792,18 @@ function relocate(o, x, z, dragging = false) {
     }
   }
   if ($("vx")) {
-    $("vx").textContent = Math.round(o.x * 300) + " mm";
-    $("vz").textContent = Math.round(-o.z * 300) + " mm";
-    document.querySelector("[data-axis=x]").value = o.x * 300;
-    document.querySelector("[data-axis=z]").value = -o.z * 300;
+    const xmm = Math.round(o.x * 300);
+    const zmm = Math.round(-o.z * 300);
+    $("vx").textContent = xmm + " mm";
+    $("vz").textContent = zmm + " mm";
+    const rx = document.querySelector("[data-axis=x]");
+    const rz = document.querySelector("[data-axis=z]");
+    if (rx) rx.value = xmm;
+    if (rz) rz.value = zmm;
+    const nx = document.querySelector("[data-axis-num=x]");
+    const nz = document.querySelector("[data-axis-num=z]");
+    if (nx && document.activeElement !== nx) nx.value = xmm;
+    if (nz && document.activeElement !== nz) nz.value = zmm;
   }
   sync();
   trace();
@@ -1828,8 +1817,8 @@ function states() {
   $("collisionView").hidden = !whole();
   $("collisionView").setAttribute("aria-pressed", String(collisionView));
   $("collisionView").title = collisionView
-    ? "恢复机器人外观"
-    : "显示 URDF 碰撞体";
+    ? tr("恢复机器人外观")
+    : tr("显示 URDF 碰撞体");
   $("collisionView").classList.toggle("active", collisionView);
   for (const [key, on] of Object.entries({
     select: tool === "select",
@@ -1842,13 +1831,20 @@ function states() {
       .classList.toggle("active", on);
   const camera = $("view");
   const names = cameraNames();
-  if (camera.options.length !== names.length)
+  if (
+    camera.options.length !== names.length ||
+    camera.options[0]?.text !== names[0]
+  )
     camera.replaceChildren(...names.map((name, i) => new Option(name, i)));
   camera.value = String(view);
   for (const direction of ["zoomIn", "zoomOut"])
     document.querySelector("[data-action=" + direction + "]").disabled =
       view === 4;
-  $("zoom").title = "恢复自由视角";
+  $("zoomStrip")?.classList.toggle("headLocked", view === 4);
+  $("zoom").title =
+    view === 4
+      ? tr("头部相机不支持缩放，点击恢复自由视角")
+      : tr("恢复自由视角");
 }
 $("view").onchange = () => {
   dispatch("camera", $("view").value);
@@ -1881,11 +1877,17 @@ function show(title, content, topic) {
     (topic
       ? '<button data-action="help" data-v="' +
         topic +
-        '" title="使用帮助" aria-label="使用帮助">' +
+        '" title="' +
+        tr("使用帮助") +
+        '" aria-label="' +
+        tr("使用帮助") +
+        '">' +
         ic("help") +
         "</button>"
       : "") +
-    '<button data-action="close" aria-label="关闭">' +
+    '<button data-action="close" aria-label="' +
+    tr("关闭") +
+    '">' +
     ic("x") +
     "</button></div></div>" +
     content;
@@ -1902,7 +1904,12 @@ async function download(name, content, xml = "") {
       });
       if (saved) note("文件已保存");
     } catch {
-      window.alert("保存失败，请检查磁盘空间和目录权限，然后重新导出。");
+      show(
+        tr("导出失败"),
+        "<p>" +
+          tr("保存失败，请检查磁盘空间和目录权限，然后重新导出。") +
+          "</p>",
+      );
     }
     return;
   }
@@ -1934,8 +1941,9 @@ async function saveProject(project) {
 let connection = profile("local");
 const visual = () =>
   connection.mode !== "local" && connection.perception !== "truth";
-const perceptionLabel = () =>
+const perceptionKey = () =>
   connection.mode === "local" ? "离线演示" : perceptions[connection.perception];
+const perceptionLabel = () => tr(perceptionKey());
 let visualDraft = "";
 let issued = null,
   draft = "",
@@ -1943,152 +1951,21 @@ let issued = null,
   events = [],
   runID = "";
 function plannerSettings() {
-  show(
-    "规划服务",
-    '<div class="serviceFields"><div><label for="mode">接入方式</label><select id="mode">' +
-      Object.entries(modes)
-        .map(([key, v]) => '<option value="' + key + '">' + v + "</option>")
-        .join("") +
-      '</select></div><div id="perceptionField">' +
-      '<label for="perception">感知模式</label><select id="perception">' +
-      Object.entries(perceptions)
-        .map(
-          ([key, label]) =>
-            '<option value="' + key + '">' + label + "</option>",
-        )
-        .join("") +
-      '</select><div class="minor" id="perceptionInfo"></div></div></div><div id="remote"><label for="url" id="urlLabel"></label><input id="url" type="url"><div id="requestUrl" class="minor"></div>' +
-      '<div id="chat" class="serviceFields"><div><label for="model">模型名称</label><input id="model" placeholder="服务提供的模型 ID"></div>' +
-      '<div id="flashOptions" hidden><label for="visionEffort">视觉推理 · DeepSeek Flash</label><select id="visionEffort"><option value="adaptive">首轮快速响应（默认）</option><option value="low">全程低强度思考</option><option value="fast">全程快速响应</option></select></div></div>' +
-      '<label for="key">API Key · 可选</label><input type="password" id="key" autocomplete="off">' +
-      '<label class="remember"><input type="checkbox" id="rememberKey">' +
-      (desktopKeys
-        ? "在系统凭据库记住密钥"
-        : "在此浏览器记住密钥（仅限个人设备）") +
-      "</label>" +
-      '<div id="http" class="minor">任务协议 v4 · 返回 JSON 动作对象</div>' +
-      '<p class="minor">每次最多 ' +
-      maxRounds +
-      " 轮，可能产生费用。</p></div>" +
-      '<p id="notice" role="alert"></p><button hidden id="sessionConnection">仅本次使用</button>' +
-      '<div class="between serviceActions"><button id="forgetConnection">清除全部配置</button><button class="primary" id="saveConnection">应用并编辑指令</button></div>',
-    "service",
-  );
-  const fill = (c) => {
-    for (const k of Object.keys(defaults)) $(k).value = c[k];
-    $("rememberKey").checked = c.key ? !!c.remember : desktopKeys;
-    $("notice").textContent = c.unavailable
-      ? "无法读取已保存的密钥，请重新输入或清除配置"
-      : "";
-  };
-  fill(connection);
-  const render = () => {
-    const mode = $("mode").value;
-    const provider = providers[mode];
-    $("remote").hidden = !provider;
-    $("perceptionField").hidden = !provider;
-    $("perception").disabled = !provider;
-    if (!provider) return;
-    $("chat").hidden = !!provider.raw;
-    $("http").hidden = !provider.raw;
-    $("perceptionInfo").textContent = {
-      vision: "RGB 画面 · 需支持图片输入",
-      assisted: "RGB 画面与深度 · 需支持图片输入",
-      truth: "共享物体身份、位置、尺寸和物理参数",
-    }[$("perception").value];
-    $("urlLabel").textContent = provider.raw
-      ? "完整请求地址 · POST"
-      : "服务地址";
-    $("url").placeholder = provider.defaultURL ?? provider.placeholder;
-    $("requestUrl").textContent = "";
-    $("flashOptions").hidden = true;
-    const config = {
-      mode,
-      url: $("url").value.trim(),
-      model: $("model").value.trim(),
-    };
-    if (config.url) {
-      try {
-        $("requestUrl").textContent = "POST " + plannerEndpoint(config);
-        $("flashOptions").hidden =
-          $("perception").value === "truth" || !supportsQuickVision(config);
-      } catch (e) {
-        $("requestUrl").textContent = e.message;
-      }
-    }
-  };
-  $("perception").onchange = render;
-  $("model").oninput = render;
-  $("mode").onchange = () => {
-    fill(profile($("mode").value));
-    if (
-      $("mode").value === "chat" &&
-      location.protocol === "http:" &&
-      location.hostname === "127.0.0.1" &&
-      !$("url").value
-    )
-      $("url").value = location.origin + "/v1/chat/completions";
-    render();
-  };
-  $("url").oninput = () => {
-    $("key").value = "";
-    render();
-  };
-  render();
-  const save = $("saveConnection"),
-    forget = $("forgetConnection");
-  const submit = async (clear, sessionOnly = false) => {
-    const c = clear
-      ? { ...defaults }
-      : Object.fromEntries(
-          Object.keys(defaults).map((k) => [k, $(k).value.trim()]),
-        );
-    try {
-      validateConfig(c);
-    } catch (e) {
-      $("notice").textContent = e.message;
-      return;
-    }
-    if (sessionOnly) {
-      connection = c;
+  openPlannerSettings({
+    connection,
+    show,
+    modal,
+    beginRequest() {
+      pending?.abort();
+      pending = new AbortController();
+      return pending;
+    },
+    apply(next) {
+      connection = next;
       chrome();
-      modal.close();
-      language();
-      return;
-    }
-    const remember = $("rememberKey").checked;
-    $("sessionConnection").hidden = true;
-    save.disabled = forget.disabled = true;
-    try {
-      if (clear) await clearConnections();
-      else await saveConnection(c, remember);
-      connection = profile(c.mode);
-      chrome();
-      if (!save.isConnected || !modal.open) return;
-      if (clear) {
-        fill(connection);
-        render();
-        $("notice").textContent = "已清除本机规划服务配置和密钥";
-      } else {
-        modal.close();
-        language();
-      }
-    } catch {
-      if (!save.isConnected || !modal.open) return;
-      $("notice").textContent = clear
-        ? "清除失败，请检查本机存储权限"
-        : "保存失败，请检查存储权限或仅本次使用";
-      if (!clear) $("sessionConnection").hidden = false;
-    } finally {
-      save.disabled = forget.disabled = false;
-    }
-  };
-  $("sessionConnection").onclick = () => submit(false, true);
-  save.onclick = () => submit(false);
-  forget.onclick = () => {
-    forget.textContent = "确认清除全部？";
-    forget.onclick = () => submit(true);
-  };
+    },
+    editInstruction: language,
+  });
 }
 let loop = null;
 let stopped = false;
@@ -2151,7 +2028,7 @@ function startLoop(instruction) {
       states();
     }
     log(
-      perceptionLabel() +
+      perceptionKey() +
         " · " +
         (r().camera.kind === "head" ? "头部相机" : "固定工位相机") +
         " · 不发送场景真值",
@@ -2204,7 +2081,7 @@ function toggleLoop() {
     loop.observe(loop.stage);
   } else {
     playing = true;
-    prev = performance.now();
+    solverClock.restart();
   }
   chrome();
 }
@@ -2237,7 +2114,7 @@ async function taskTurn(stage, signal, trace, previous_request_error) {
       "第 " +
         loop.round +
         " 轮 · " +
-        perceptionLabel() +
+        perceptionKey() +
         " · " +
         robot.camera +
         " 640×480 · 取帧 " +
@@ -2257,7 +2134,7 @@ async function taskTurn(stage, signal, trace, previous_request_error) {
       sensors,
       objects: data.objects,
     });
-    log("第 " + loop.round + " 轮 · " + perceptionLabel(), "SYS");
+    log("第 " + loop.round + " 轮 · " + perceptionKey(), "SYS");
   }
   const wait = { start: performance.now(), receivedHeaders: false, signal };
   if (session.visual) owner.wait = wait;
@@ -2291,7 +2168,7 @@ function playReturn() {
   log("开始回位 · 保留物体落点", "SYS");
   trace();
   playing = true;
-  prev = performance.now();
+  solverClock.restart();
   chrome();
 }
 function checkHome(deviation = controller.homeError(reading, executor[arm])) {
@@ -2351,6 +2228,7 @@ function completeTask(homeChecked = false) {
           " · 已回位"
       : "交换验收通过 · 已回到初始位姿",
     "DONE",
+    task?.answer,
   );
   recordResult(target());
   chrome();
@@ -2487,7 +2365,7 @@ function actOnExchange(result) {
   tree();
   trace();
   playing = true;
-  prev = performance.now();
+  solverClock.restart();
   chrome();
 }
 function finishTransfer() {
@@ -2571,7 +2449,7 @@ function actOnMotion(result) {
   }
   log(runner.group.id + " · " + name, "SYS");
   trace();
-  prev = performance.now();
+  solverClock.restart();
   playing = true;
   chrome();
 }
@@ -2767,7 +2645,7 @@ function applyDecision(result) {
       break;
     }
   }
-  prev = performance.now();
+  solverClock.restart();
   playing = true;
   chrome();
 }
@@ -2813,24 +2691,28 @@ function reachCheckpoint() {
 
 function language() {
   show(
-    connection.mode === "local" ? "输入抓放指令" : "输入任务指令",
+    connection.mode === "local" ? tr("输入抓放指令") : tr("输入任务指令"),
     '<div class="between planmode"><span>' +
       perceptionLabel() +
       (connection.model ? " · " + esc(connection.model) : "") +
       "</span>" +
-      btn("connection", ic("sliders", 15) + "配置服务") +
+      btn("connection", ic("sliders", 15) + tr("配置服务")) +
       "</div>" +
-      '<textarea aria-label="抓放指令" id="instruction" rows="2" maxlength="500" placeholder="把橙色方块放入托盘"></textarea>' +
+      '<textarea aria-label="' +
+      tr("抓放指令") +
+      '" id="instruction" rows="2" maxlength="500" placeholder="' +
+      tr("把橙色方块放入托盘") +
+      '"></textarea>' +
       '<div class="refs">' +
       objects
         .map(
           (o) =>
             '<button data-ref="' +
             o.id +
-            '"><i style="background:' +
-            hex(o.color) +
+            '"><i class="swatch swatch-' +
+            o.color +
             '"></i>' +
-            o.name +
+            objectName(o) +
             " #" +
             o.id +
             "</button>",
@@ -2839,17 +2721,29 @@ function language() {
       "</div>" +
       (connection.mode === "local"
         ? ""
-        : '<p class="minor transfer">向 ' +
-          esc(new URL(connection.url).host) +
+        : '<p class="minor transfer">' +
           (visual()
-            ? " 发送指令、" +
-              (r().camera.kind === "head" ? "头部" : "工位") +
-              "相机画面和传感器反馈"
-            : " 发送指令与仿真真值") +
+            ? tr(
+                "向 {0} 发送指令、{1}相机画面和传感器反馈",
+                esc(new URL(connection.url).host),
+                tr(r().camera.kind === "head" ? "头部" : "工位"),
+              )
+            : tr(
+                "向 {0} 发送指令与仿真真值",
+                esc(new URL(connection.url).host),
+              )) +
           "</p>") +
       '<div id="preview" role="status"></div><div class="inbar commands">' +
-      btn("task", "手动选择") +
-      '<button id="ask">仅预览</button><button id="accept" hidden>仅应用</button><button id="execute" hidden>运行预览</button><button id="startLoop" class="primary">开始闭环</button></div>',
+      btn("task", tr("手动选择")) +
+      '<button id="ask">' +
+      tr("仅预览") +
+      '</button><button id="accept" hidden>' +
+      tr("仅应用") +
+      '</button><button id="execute" hidden>' +
+      tr("运行预览") +
+      '</button><button id="startLoop" class="primary">' +
+      tr("开始闭环") +
+      "</button></div>",
     "start",
   );
   const input = $("instruction"),
@@ -2858,13 +2752,19 @@ function language() {
     exec = $("execute"),
     apply = $("accept");
   const sentence = (a, b) =>
-    a && b ? "把" + a.name + " #" + a.id + " 放入" + b.name + " #" + b.id : "";
+    a && b
+      ? tr(
+          "把{0} 放入{1}",
+          objectName(a).toLowerCase() + " #" + a.id,
+          objectName(b).toLowerCase() + " #" + b.id,
+        )
+      : "";
   if (connection.mode !== "local") {
     if (visual()) modal.querySelector(".refs")?.remove();
     ask.hidden = true;
     modal.querySelector('[data-action="task"]').hidden = true;
-    input.placeholder = "例如，观察桌面并描述物体的相对位置";
-    input.setAttribute("aria-label", "任务指令");
+    input.placeholder = tr("例如，观察桌面并描述物体的相对位置");
+    input.setAttribute("aria-label", tr("任务指令"));
   }
   input.value = visual()
     ? visualDraft
@@ -2884,12 +2784,12 @@ function language() {
     ask.disabled = false;
     $("startLoop").disabled = false;
     exec.hidden = apply.hidden = true;
-    ask.textContent = "仅预览";
+    ask.textContent = tr("仅预览");
   };
   $("startLoop").onclick = () => {
     if (!input.value.trim() || input.value.trim().length > 500) {
       notice.className = "problem";
-      notice.textContent = "请输入 1～500 字的任务指令";
+      notice.textContent = tr("请输入 1～500 字的任务指令");
       return;
     }
     startLoop(input.value.trim());
@@ -2926,7 +2826,7 @@ function language() {
     const ac = (pending = new AbortController());
     ask.disabled = true;
     $("startLoop").disabled = true;
-    ask.textContent = "正在规划…";
+    ask.textContent = tr("正在规划…");
     try {
       const snapshot = objects.map((o) => ({ ...o, x: o.x0, z: o.z0 }));
       const result = await requestGoal(
@@ -2943,18 +2843,20 @@ function language() {
       const { group } = controller.preview(snapshot, a, b).plan;
       notice.className = "success";
       notice.textContent =
-        a.name +
+        objectName(a) +
         " #" +
         a.id +
         " → " +
-        b.name +
+        objectName(b) +
         " #" +
         b.id +
         "\n" +
         r().code +
         " · " +
         group.id +
-        " · 取放路径可达 · " +
+        " · " +
+        tr("取放路径可达") +
+        " · " +
         packet.latency_ms +
         " ms";
       ask.hidden = true;
@@ -2969,13 +2871,15 @@ function language() {
             find(packet.goal.destination),
           );
         else
-          notice.textContent = e.message.replace(/^CAPABILITY_MISSING · /, "");
+          notice.textContent = message(
+            e.message.replace(/^CAPABILITY_MISSING · /, ""),
+          );
       }
     } finally {
       if (ac === pending) {
         ask.disabled = false;
         if (notice.isConnected) $("startLoop").disabled = false;
-        ask.textContent = "仅预览";
+        ask.textContent = tr("仅预览");
       }
     }
   };
@@ -3138,8 +3042,79 @@ const duringLoop = new Set([
   "move",
   "select",
   "export",
+  "clearLogs",
 ]);
+function switchLanguage(value) {
+  if (!setLocale(value)) return;
+  $("locale").value = locale;
+  renderShell();
+  $("message").textContent = message(activeNotice);
+  renderNav();
+  showTree(!document.body.classList.contains("tree-hidden"));
+  expandView(document.body.classList.contains("large"));
+  foldConsole($("console").classList.contains("fold"));
+  states();
+  tree();
+  renderTiles();
+  renderTabs();
+  meterState = null;
+  meter();
+  chrome();
+  if (jog) $("status").textContent = tr("整机试动");
+  if (session?.wait) updateVisionWait(performance.now());
+  // Retain expanded requests, scroll and the original wire data.
+  if (tab === 0) consoleView.relocalizeLogs(logs, logFilter);
+  else {
+    consoleView.resetCaches();
+    renderLogs();
+  }
+  $("helpPage").replaceChildren();
+}
+$("locale").onchange = (event) => {
+  switchLanguage(event.target.value);
+  event.target.blur();
+};
+$("logFilter").onchange = (event) => {
+  logFilter = event.target.value;
+  renderLogs();
+  event.target.blur();
+};
 function dispatch(a, v) {
+  if (a === "contextLost") {
+    playing = false;
+    note("三维视口上下文已丢失，正在尝试恢复");
+    chrome();
+    return;
+  }
+  if (a === "contextRestored") {
+    w.rebuild(objects);
+    w.buildRobot(type, activeRobot());
+    sync();
+    trace();
+    note("三维视口已恢复");
+    return;
+  }
+  if (a === "clearLogs") {
+    logs = [];
+    consoleView.resetCaches();
+    renderLogs();
+    note("日志已清空");
+    return;
+  }
+  if (a === "undo" || a === "redo") {
+    if (loop || jog || t) {
+      note("请先重置，再编辑场景");
+      return;
+    }
+    const snap =
+      a === "undo"
+        ? undoStack.undo(captureSceneSnapshot())
+        : undoStack.redo(captureSceneSnapshot());
+    if (!snap) return;
+    applySceneSnapshot(snap);
+    note(a === "undo" ? "已撤销上一步布局修改" : "已重做布局修改");
+    return;
+  }
   if (a === "help") {
     if (loop && !loop.paused) return note("请先暂停任务再查看帮助");
     if (playing) {
@@ -3151,6 +3126,7 @@ function dispatch(a, v) {
     return;
   }
   if (a === "dragEnd") {
+    dragSnapshotTaken = false;
     if (loop?.dragging) {
       loop.dragging = false;
       loop.observe("moved");
@@ -3201,7 +3177,9 @@ function dispatch(a, v) {
       collisionView = !collisionView;
       const count = w.collisions(collisionView);
       if ($("toggleText"))
-        $("toggleText").textContent = collisionView ? "显示外观" : "显示碰撞体";
+        $("toggleText").textContent = collisionView
+          ? tr("显示外观")
+          : tr("显示碰撞体");
       states();
       note(
         collisionView ? `橙色显示 ${count} 个 URDF 碰撞体` : "已恢复机器人外观",
@@ -3212,16 +3190,16 @@ function dispatch(a, v) {
       const s = controller.station.source,
         c = s.collisions;
       show(
-        "智元 G2 · URDF 模型",
+        tr("智元 G2 · URDF 模型"),
         `<p>AgibotTech / GenieSim · ${s.name}</p>
-        <div class="sourceCard"><b>G2.urdf</b><p>${s.links} 个连杆 · ${s.joints} 个关节 · 总质量 ${s.mass_kg.toFixed(3)} kg<br>${s.moving} 个活动关节中有 ${s.mimic} 个跟随关节</p>
-        <b>${s.collision_count} 个碰撞体</b><p>${c.sphere} 个球体 · ${c.cylinder} 个圆柱 · ${c.box} 个盒体 · ${c.mesh} 个网格凸包</p>
+        <div class="sourceCard"><b>G2.urdf</b><p>${tr("{0} 个连杆 · {1} 个关节 · 总质量 {2} kg", s.links, s.joints, s.mass_kg.toFixed(3))}<br>${tr("{0} 个活动关节中有 {1} 个跟随关节", s.moving, s.mimic)}</p>
+        <b>${tr("{0} 个碰撞体", s.collision_count)}</b><p>${tr("{0} 个球体 · {1} 个圆柱 · {2} 个盒体 · {3} 个网格凸包", c.sphere, c.cylinder, c.box, c.mesh)}</p>
         <div class="minor">SHA-256</div><code>${s.sha256}</code></div>
-        <p class="minor">仿真模型 · 自碰撞检查仅覆盖部分连杆</p>` +
-          btn("saveURDF", ic("download", 16) + "下载 G2.urdf", "outline") +
+        <p class="minor">${tr("仿真模型 · 自碰撞检查仅覆盖部分连杆")}</p>` +
+          btn("saveURDF", ic("download", 16) + tr("下载 G2.urdf"), "outline") +
           btn(
             "saveMJCF",
-            ic("download", 16) + "下载 MuJoCo 工位 XML",
+            ic("download", 16) + tr("下载 MuJoCo 工位 XML"),
             "outline",
           ),
         "robot",
@@ -3262,7 +3240,7 @@ function dispatch(a, v) {
       } else if (check()) {
         if (t) event("resumed");
         playing = true;
-        prev = performance.now();
+        solverClock.restart();
       }
       chrome();
       break;
@@ -3376,17 +3354,25 @@ function dispatch(a, v) {
       break;
     case "robot":
       show(
-        "切换机器人构型",
-        "<p>切换会重置进度。G2 使用专用工位。</p>" +
+        tr("切换机器人构型"),
+        "<p>" +
+          tr("切换会重置进度。G2 使用专用工位。") +
+          "</p>" +
           item(
             "scene",
             3,
             "bot",
-            "智元 G2 · 整机仿真",
-            "四轮底盘 · 双臂双夹爪",
+            tr("智元 G2 · 整机仿真"),
+            tr("四轮底盘 · 双臂双夹爪"),
             whole(),
           ) +
-          item("urdf", "", "boxes", "导入 URDF", "关节试动与执行组绑定") +
+          item(
+            "urdf",
+            "",
+            "boxes",
+            tr("导入 URDF"),
+            tr("关节试动与执行组绑定"),
+          ) +
           Object.keys(robots)
             .filter((k) => !isStation(k) && (k !== "custom" || custom))
             .sort((a, b) => (robots[b].count ?? 100) - (robots[a].count ?? 100))
@@ -3395,8 +3381,8 @@ function dispatch(a, v) {
                 "profile",
                 k,
                 "bot",
-                robots[k].code + " · " + robots[k].name,
-                robots[k].description,
+                robots[k].code + " · " + tr(robots[k].name),
+                tr(robots[k].description),
                 k === type,
               ),
             )
@@ -3412,26 +3398,28 @@ function dispatch(a, v) {
       break;
     case "scenes":
       show(
-        "场景模板",
-        "<p>切换模板会替换当前布局。</p>" +
+        tr("场景模板"),
+        "<p>" +
+          tr("切换模板会替换当前布局。") +
+          "</p>" +
           presets
             .map((s, i) =>
               item(
                 "scene",
                 i,
                 "layers",
-                s,
+                tr(s),
                 [
-                  "方块、圆柱和托盘",
-                  "多物品分拣",
-                  "单个目标和托盘",
-                  "加载智元 G2、双侧目标与托盘",
+                  tr("方块、圆柱和托盘"),
+                  tr("多物品分拣"),
+                  tr("单个目标和托盘"),
+                  tr("加载智元 G2、双侧目标与托盘"),
                 ][i],
                 i === sceneId,
               ),
             )
             .join("") +
-          item("objects", "", "box", "管理当前物体", "编辑或添加"),
+          item("objects", "", "box", tr("管理当前物体"), tr("编辑或添加")),
         "scene",
       );
       break;
@@ -3440,14 +3428,14 @@ function dispatch(a, v) {
       break;
     case "objects":
       show(
-        "场景物体",
+        tr("场景物体"),
         objects
           .map((o) =>
             item(
               "pick",
               o.id,
               art(o.type),
-              o.name,
+              objectName(o),
               "X " +
                 Math.round(o.x * 300) +
                 " · Y " +
@@ -3455,81 +3443,91 @@ function dispatch(a, v) {
                 " mm",
             ),
           )
-          .join("") + btn("add", ic("plus") + "添加物体", "outline"),
+          .join("") + btn("add", ic("plus") + tr("添加物体"), "outline"),
       );
       break;
     case "skills":
       show(
-        "技能库",
+        tr("技能库"),
         (connection.mode === "local"
-          ? item("task", "", "path", "抓取与放置", "离线演示", true)
+          ? item("task", "", "path", tr("抓取与放置"), tr("离线演示"), true)
           : item(
               "language",
               "",
               "brain",
-              "自主任务",
-              "观察、规划与反馈",
+              tr("自主任务"),
+              tr("观察、规划与反馈"),
               true,
             )) +
           item(
             "help",
             "physics",
             "way",
-            "抓放技能说明",
-            "定位 · 夹持 · 搬运 · 放置",
+            tr("抓放技能说明"),
+            tr("定位 · 夹持 · 搬运 · 放置"),
           ) +
           item(
             "policyInfo",
             "",
             "brain",
-            "可选 VLA 策略",
-            "适配接口 · 未加载模型",
+            tr("可选 VLA 策略"),
+            tr("适配接口 · 未加载模型"),
           ),
       );
       break;
     case "policyInfo":
       show(
-        "可选 VLA 策略",
-        "<p>网关接口预览 · 未接入实际模型</p>" +
+        tr("可选 VLA 策略"),
+        "<p>" +
+          tr("网关接口预览 · 未接入实际模型") +
+          "</p>" +
           Object.values(policyTypes)
             .map(
               (s) =>
                 '<div class="item"><div><h4>' +
                 s.label +
                 '</h4><div class="minor">' +
-                s.groups +
-                " 个执行组 · " +
+                tr("{0} 个执行组", s.groups) +
+                " · " +
                 s.cameras.join(" / ") +
                 "</div></div></div>",
             )
             .join("") +
-          btn("skills", "返回技能库", "outline"),
+          btn("skills", tr("返回技能库"), "outline"),
       );
       break;
     case "physics":
       show(
-        "接触物理实验",
-        '<p class="minor">切换预设会重置本轮</p>' +
+        tr("接触物理实验"),
+        '<p class="minor">' +
+          tr("切换预设会重置本轮") +
+          "</p>" +
           item(
             "friction",
             "1",
             "box",
-            "标准抓取 · μ 1.00",
-            "默认指垫",
+            tr("标准抓取 · μ 1.00"),
+            tr("默认指垫"),
             friction === 1,
           ) +
           item(
             "friction",
             "0.02",
             "activity",
-            "低摩擦 · μ 0.02",
-            "易滑落",
+            tr("低摩擦 · μ 0.02"),
+            tr("易滑落"),
             friction === 0.02,
           ) +
-          '<label>目标质量（克）</label><input type="number" id="mass" min="20" max="1000" step="10" value="' +
+          '<div class="serviceFields"><div><label for="customFriction">' +
+          tr("摩擦系数 μ") +
+          '</label><input type="number" id="customFriction" min="0.01" max="2" step="0.01" value="' +
+          friction +
+          '"></div><div><label for="mass">' +
+          tr("目标质量（克）") +
+          '</label><input type="number" id="mass" min="20" max="1000" step="10" value="' +
           Math.round((target()?.mass ?? 0.12) * 1000) +
-          '">' +
-          btn("friction", "应用质量并重置", "primary massApply", friction),
+          '"></div></div>' +
+          btn("friction", tr("应用参数并重置"), "primary massApply", "custom"),
         "physics",
       );
       break;
@@ -3539,12 +3537,41 @@ function dispatch(a, v) {
         note("质量范围 20～1000 克");
         break;
       }
-      friction = n;
+      const nextFriction =
+        v === "custom" ? Number($("customFriction").value) : n;
+      if (
+        !Number.isFinite(nextFriction) ||
+        nextFriction < 0.01 ||
+        nextFriction > 2
+      ) {
+        note("摩擦系数范围 0.01～2.00");
+        break;
+      }
+      pushUndo();
+      friction = +nextFriction.toFixed(3);
       if (target()) target().mass = mass / 1000;
       pick(null);
       reset();
       setTab(3);
       note("物理参数已应用");
+      break;
+    }
+    case "objColor": {
+      const o = find(choice);
+      if (!o || o.kind === "tray" || !Object.hasOwn(names, v) || o.color === v)
+        break;
+      if (t) {
+        note("请先重置，再编辑场景");
+        break;
+      }
+      pushUndo();
+      o.color = v;
+      o.name = names[v] + defs[o.type][1];
+      issued = null;
+      draft = "";
+      w.rebuild(objects);
+      reset();
+      pick(o.id);
       break;
     }
     case "language":
@@ -3556,38 +3583,78 @@ function dispatch(a, v) {
       break;
     case "settings":
       show(
-        "工作台配置",
-        item("connection", "", "brain", "规划服务", modes[connection.mode]) +
+        tr("工作台配置"),
+        '<label class="between languageRow">' +
+          ic("translate", 20) +
+          tr("界面语言") +
+          '<select id="settingsLocale">' +
+          $("locale").innerHTML +
+          "</select></label>" +
+          '<label class="between languageRow">' +
+          ic(themePreference === "dark" ? "moon" : "sun", 20) +
+          tr("外观主题") +
+          '<select id="settingsTheme"><option value="light">' +
+          tr("浅色") +
+          '</option><option value="dark">' +
+          tr("深色") +
+          '</option><option value="system">' +
+          tr("跟随系统") +
+          "</option></select></label>" +
+          item(
+            "connection",
+            "",
+            "brain",
+            tr("规划服务"),
+            tr(modes[connection.mode]),
+          ) +
           item(
             "robot",
             "",
             "bot",
-            r().code + " · " + r().name,
-            "切换本体配置",
+            esc(r().code + " · " + robotName()),
+            tr("切换本体配置"),
           ) +
           (connection.mode === "local"
-            ? item("task", "", "target", "任务目标", "绑定抓取物体与托盘")
+            ? item(
+                "task",
+                "",
+                "target",
+                tr("任务目标"),
+                tr("绑定抓取物体与托盘"),
+              )
             : "") +
           item(
             "configGrid",
             "",
             "grid",
-            "地面网格",
-            grid ? "已开启" : "已关闭",
+            tr("地面网格"),
+            grid ? tr("已开启") : tr("已关闭"),
             grid,
           ) +
           item(
             "configPath",
             "",
             "path",
-            "搬运轨迹",
-            path ? "已开启" : "已关闭",
+            tr("搬运轨迹"),
+            path ? tr("已开启") : tr("已关闭"),
             path,
           ) +
-          item("save", "", "save", "保存项目", "导出本地 JSON") +
-          item("load", "", "folder", "打开项目", "本地 JSON"),
+          item("save", "", "save", tr("保存项目"), tr("导出本地 JSON")) +
+          item("load", "", "folder", tr("打开项目"), tr("本地 JSON")),
         "start",
       );
+      $("settingsLocale").value = locale;
+      $("settingsLocale").onchange = (event) => {
+        switchLanguage(event.target.value);
+        dispatch("settings");
+        $("settingsLocale").focus();
+      };
+      $("settingsTheme").value = themePreference;
+      $("settingsTheme").onchange = (event) => {
+        applyTheme(event.target.value);
+        dispatch("settings");
+        $("settingsTheme").focus();
+      };
       break;
     case "configGrid":
       dispatch("grid");
@@ -3599,51 +3666,82 @@ function dispatch(a, v) {
       break;
     case "experiments":
       show(
-        "实验记录",
+        tr("实验记录"),
         history.length
-          ? history
-              .slice(0, 10)
-              .map(
-                (h, i) =>
-                  '<div class="item"><div><b>#' +
-                  (history.length - i) +
-                  "　" +
-                  h.robot +
-                  " · " +
-                  esc(h.task) +
-                  '</b><div class="minor">' +
-                  h.at +
-                  "　扰动 " +
-                  h.corrections +
-                  " 次" +
-                  (h.friction
-                    ? " · μ " + h.friction + " · 峰值 " + h.peak + " mm"
-                    : "") +
-                  '</div></div><span class="pill ' +
-                  (h.result === "完成" ? "" : "fail") +
-                  '">' +
-                  h.result +
-                  "</span></div>",
-              )
-              .join("") + btn("history", "导出历史记录", "outline")
-          : "<p>暂无实验记录</p>",
+          ? '<div class="minor">' +
+              tr("显示全部 {0} 条记录", history.length) +
+              '</div><div class="historyList">' +
+              history
+                .map(
+                  (h, i) =>
+                    '<div class="item"><div><b>#' +
+                    (history.length - i) +
+                    "　" +
+                    esc(tr(h.robot)) +
+                    " · " +
+                    esc(
+                      h.instruction
+                        ? h.task
+                        : h.task
+                            .split(" ⇄ ")
+                            .map((name) => tr(name))
+                            .join(" ⇄ "),
+                    ) +
+                    '</b><div class="minor">' +
+                    h.at +
+                    "　" +
+                    tr("扰动 {0} 次", h.corrections) +
+                    (h.friction
+                      ? " · μ " +
+                        h.friction +
+                        " · " +
+                        tr("峰值") +
+                        " " +
+                        h.peak +
+                        " mm"
+                      : "") +
+                    '</div></div><span class="pill ' +
+                    (h.result === "完成" ? "" : "fail") +
+                    '">' +
+                    tr(h.result) +
+                    "</span></div>",
+                )
+                .join("") +
+              '</div><div class="between historyActions"><button id="clearHistoryBtn" class="outline danger">' +
+              tr("清空记录") +
+              "</button>" +
+              btn("history", tr("导出历史记录"), "outline") +
+              "</div>"
+          : "<p>" + tr("暂无实验记录") + "</p>",
         "logs",
       );
+      if ($("clearHistoryBtn")) {
+        const clearBtn = $("clearHistoryBtn");
+        clearBtn.onclick = () => {
+          clearBtn.textContent = tr("确认清空？");
+          clearBtn.onclick = () => {
+            history = [];
+            clearRunHistory();
+            modal.close();
+            note("实验记录已清空");
+          };
+        };
+      }
       break;
     case "add":
       show(
-        "添加物体",
+        tr("添加物体"),
         defs
           .map((d, i) =>
             item(
               "new",
               i,
               art(i),
-              d[1],
+              tr(d[1]),
               Math.round(d[3] * 300) +
                 " mm" +
                 (d[0] !== "tray" && !openingCheck(executor, d[3]).fits
-                  ? " · 超出夹爪开度"
+                  ? " · " + tr("超出夹爪开度")
                   : ""),
             ),
           )
@@ -3665,6 +3763,7 @@ function dispatch(a, v) {
         note("桌面空间不足");
         break;
       }
+      pushUndo();
       [o.x0, o.z0] = spot;
       objects.push(o);
       if (!targetId && o.kind !== "tray") targetId = id;
@@ -3681,18 +3780,22 @@ function dispatch(a, v) {
       break;
     }
     case "delete":
+      if (!find(choice)) break;
+      pushUndo();
       objects = objects.filter((o) => o.id !== choice);
       if (choice === targetId) targetId = null;
       if (choice === trayId) trayId = null;
       w.rebuild(objects);
       pick(null);
       reset();
+      note("物体已删除，可按 Ctrl/Cmd+Z 撤销");
       break;
     case "smaller": {
       const o = find(v);
       if (!o || !smaller.has(o.type)) break;
       const next = object(smaller.get(o.type), o.x0, o.z0, o.id);
       if (!openingCheck(executor, next.w).fits) break;
+      pushUndo();
       Object.assign(o, next);
       issued = null;
       draft = "";
@@ -3702,6 +3805,7 @@ function dispatch(a, v) {
       break;
     }
     case "assign":
+      pushUndo();
       issued = null;
       draft = "";
       if (find(choice).kind === "tray") trayId = choice;
@@ -3710,34 +3814,40 @@ function dispatch(a, v) {
       reset();
       break;
     case "task": {
-      const options = (tr) =>
+      const options = (isTray) =>
         objects
-          .filter((o) => (o.kind === "tray") === tr)
+          .filter((o) => (o.kind === "tray") === isTray)
           .map(
             (o) =>
               '<option value="' +
               o.id +
               '" ' +
-              (o.id === (tr ? trayId : targetId) ? "selected" : "") +
+              (o.id === (isTray ? trayId : targetId) ? "selected" : "") +
               ">" +
-              o.name +
+              objectName(o) +
               " · " +
               o.id +
-              (!tr && !openingCheck(executor, o.w).fits
-                ? " · 超出夹爪开度"
+              (!isTray && !openingCheck(executor, o.w).fits
+                ? " · " + tr("超出夹爪开度")
                 : "") +
               "</option>",
           )
           .join("");
       show(
-        "配置抓放任务",
-        '<label>抓取物体</label><select id="source">' +
+        tr("配置抓放任务"),
+        "<label>" +
+          tr("抓取物体") +
+          '</label><select id="source">' +
           options(false) +
-          '</select><label>放置区域</label><select id="destination">' +
+          "</select><label>" +
+          tr("放置区域") +
+          '</label><select id="destination">' +
           options(true) +
-          "</select><p>应用后重置本轮</p>" +
-          btn("apply", "应用任务", "primary") +
-          btn("add", "添加物体", "outline"),
+          "</select><p>" +
+          tr("应用后重置本轮") +
+          "</p>" +
+          btn("apply", tr("应用任务"), "primary") +
+          btn("add", tr("添加物体"), "outline"),
       );
       break;
     }
@@ -3763,6 +3873,7 @@ function dispatch(a, v) {
         objects: objects.map((o) => ({
           id: o.id,
           type: o.type,
+          color: o.color,
           mass: o.mass,
           x: o.x0,
           z: o.z0,
@@ -3794,17 +3905,21 @@ function dispatch(a, v) {
   }
 }
 $("reader").onchange = async (e) => {
+  const file = e.target.files?.[0];
+  if (!file) return;
   try {
-    const j = JSON.parse(await e.target.files[0].text());
+    if (file.size > 68 * 1024 * 1024) throw Error("文件过大");
+    const j = JSON.parse(await file.text());
     if (
       typeof j.type !== "string" ||
       !Object.hasOwn(robots, j.type) ||
       ![0, 1, 2, 3].includes(j.sceneId) ||
+      !Array.isArray(j.objects) ||
       j.objects.length > 60
     )
       throw Error();
     const ids = new Set();
-    const arr = j.objects.map(({ type, x, z, id, mass }) => {
+    const arr = j.objects.map(({ type, x, z, id, mass, color }) => {
       if (
         !Number.isInteger(type) ||
         !defs[type] ||
@@ -3817,12 +3932,17 @@ $("reader").onchange = async (e) => {
       )
         throw Error();
       ids.add(id);
-      return {
+      const item = {
         ...object(type, x, z, id),
         mass: Number.isFinite(mass) ? clamp(mass, 0.02, 1) : 0.12,
         x0: x,
         z0: z,
       };
+      if (color && item.kind !== "tray" && Object.hasOwn(names, color)) {
+        item.color = color;
+        item.name = names[color] + defs[type][1];
+      }
+      return item;
     });
     if (
       (j.targetId != null &&
@@ -3832,8 +3952,12 @@ $("reader").onchange = async (e) => {
     )
       throw Error();
     if (j.type === "custom") installRobot(await unpackRobot(j.robot));
+    undoStack.clear();
     serial = Math.max(0, ...arr.map((o) => Number(o.id.slice(3)) || 0));
-    friction = j.friction === 0.02 ? 0.02 : 1;
+    friction =
+      Number.isFinite(j.friction) && j.friction >= 0.01 && j.friction <= 2
+        ? +j.friction.toFixed(3)
+        : 1;
     objects = arr;
     type = j.type;
     sceneId = j.sceneId;
@@ -3856,14 +3980,73 @@ document.addEventListener("click", (e) => {
   if (button) dispatch(button.dataset.action, button.dataset.v);
 });
 document.addEventListener("input", (e) => {
-  const axis = e.target.dataset.axis;
+  const axis = e.target.dataset.axis || e.target.dataset.axisNum;
   if (axis) {
+    const val = Number(e.target.value);
+    if (!Number.isFinite(val)) return;
     const o = find(choice);
     relocate(
       o,
-      axis === "x" ? e.target.value / 300 : o.x,
-      axis === "z" ? -e.target.value / 300 : o.z,
+      axis === "x" ? val / 300 : o.x,
+      axis === "z" ? -val / 300 : o.z,
     );
+  }
+});
+document.addEventListener("change", (e) => {
+  if (e.target.dataset.prop === "mass") {
+    const o = find(choice);
+    if (!o || o.kind === "tray") return;
+    const g = Number(e.target.value);
+    if (!Number.isFinite(g) || g < 20 || g > 1000) {
+      note("质量范围 20～1000 克");
+      e.target.value = Math.round((o.mass ?? 0.12) * 1000);
+      return;
+    }
+    if (t) {
+      note("请先重置，再编辑场景");
+      e.target.value = Math.round((o.mass ?? 0.12) * 1000);
+      return;
+    }
+    pushUndo();
+    o.mass = g / 1000;
+    reset();
+    pick(o.id);
+    note("物理参数已应用");
+  }
+});
+// Console height drag handle.
+{
+  const handle = $("consoleResize");
+  const panelEl = $("console");
+  let startY = 0,
+    startH = 0;
+  const onMove = (e) => {
+    const next = clamp(
+      startH + (startY - e.clientY),
+      100,
+      Math.round(innerHeight * 0.55),
+    );
+    panelEl.style.height = next + "px";
+  };
+  const onUp = () => {
+    window.removeEventListener("pointermove", onMove);
+    window.removeEventListener("pointerup", onUp);
+    document.body.classList.remove("resizing");
+  };
+  handle?.addEventListener("pointerdown", (e) => {
+    if (panelEl.classList.contains("fold")) return;
+    e.preventDefault();
+    startY = e.clientY;
+    startH = panelEl.getBoundingClientRect().height;
+    document.body.classList.add("resizing");
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+  });
+}
+window.addEventListener("beforeunload", (e) => {
+  if (loop?.remote) {
+    e.preventDefault();
+    e.returnValue = tr("正在运行云端任务，确定离开？");
   }
 });
 document.addEventListener("keydown", (e) => {
@@ -3874,14 +4057,43 @@ document.addEventListener("keydown", (e) => {
     e.target.matches("input,select,textarea")
   )
     return;
-  if (e.key === "Enter" && e.target.matches("#tree .row")) {
-    const id = e.target.dataset.v;
-    e.target.click();
-    if (!modal.open)
-      $("tree")
-        .querySelector('[data-v="' + id + '"]')
-        ?.focus();
-    return;
+  if (e.target.matches("#tree .row")) {
+    if (e.key === "Enter") {
+      const id = e.target.dataset.v;
+      e.target.click();
+      if (!modal.open)
+        $("tree")
+          .querySelector('[data-v="' + id + '"]')
+          ?.focus();
+      return;
+    }
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      const rows = [...$("tree").querySelectorAll(".row")];
+      const idx = rows.indexOf(e.target);
+      const next = rows[idx + (e.key === "ArrowDown" ? 1 : -1)];
+      next?.focus();
+      return;
+    }
+  }
+  const mod = e.metaKey || e.ctrlKey;
+  if (mod && !e.altKey) {
+    const k = e.key.toLowerCase();
+    if (k === "s") {
+      e.preventDefault();
+      dispatch("save");
+      return;
+    }
+    if (k === "z") {
+      e.preventDefault();
+      dispatch(e.shiftKey ? "redo" : "undo");
+      return;
+    }
+    if (k === "y") {
+      e.preventDefault();
+      dispatch("redo");
+      return;
+    }
   }
   if (loop && e.key === "Escape") {
     e.preventDefault();
@@ -3891,23 +4103,40 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") {
     if (document.body.classList.contains("large")) expandView(false);
     else if (compact.matches) showTree(false);
+    return;
   }
   if (e.code === "Space") {
     e.preventDefault();
     if (!e.repeat) dispatch("play");
+    return;
+  }
+  if (mod || e.altKey) return;
+  const key = e.key.toLowerCase();
+  if (key === "v") dispatch("select");
+  else if (key === "g") dispatch("move");
+  else if (key === "f") dispatch("fit");
+  else if (key === "r" && !loop) dispatch("reset");
+  else if (
+    (e.key === "Delete" || e.key === "Backspace") &&
+    !loop &&
+    !t &&
+    find(choice)
+  ) {
+    e.preventDefault();
+    dispatch("delete");
+  } else if (/^[1-5]$/.test(key)) {
+    const idx = Number(key) - 1;
+    if (idx < cameraNames().length) dispatch("camera", idx);
   }
 });
-let prev = performance.now();
+const solverClock = new SimulationClock();
 function updateVisionWait(now) {
   const wait = session?.wait;
   if (!wait || wait.signal.aborted || !loop || loop.paused) return;
   const seconds = Math.max(0, Math.floor((now - wait.start) / 1000));
-  const phase = wait.receivedHeaders ? "等待完整回复" : "等待服务响应";
+  const phase = wait.receivedHeaders ? tr("等待完整回复") : tr("等待服务响应");
   const label =
-    "第 " +
-    loop.round +
-    " 轮 · " +
-    phase +
+    tr("第 {0} 轮 · {1}", loop.round, phase) +
     " " +
     seconds +
     "/" +
@@ -3915,37 +4144,49 @@ function updateVisionWait(now) {
     " s";
   if ($("status").textContent !== label) $("status").textContent = label;
 }
-function frame(now) {
-  const dt = clamp((now - prev) / 1000, 0, 0.15);
-  prev = now;
-  if (session?.wait) updateVisionWait(now);
-  if (jog) jogStep(dt);
-  else if (playing) {
-    t = Math.min(loop?.until ?? demoEnd(), t + dt * speed);
-    try {
-      update();
-      if (loop && t === loop.until) reachCheckpoint();
-    } catch (e) {
-      if (session?.motion) reading = session.motion.reading;
-      t = reading?.time ?? 0;
-      event("control_fault", { reason: e.message });
-      endLoop(e.message);
-    }
+async function simulate(dt, current) {
+  if (jog) return jogStep(dt);
+  if (!playing) return;
+  const owner = sim,
+    segment = plan,
+    start = t;
+  const valid = () =>
+    current() && playing && sim === owner && plan === segment && t === start;
+  const until = Math.min(loop?.until ?? demoEnd(), start + dt * speed);
+  try {
+    const commit = await owner?.prepare(until, motion);
+    if (!valid() || (commit && !commit())) return;
+    t = until;
+    update();
+    if (loop && t === loop.until) reachCheckpoint();
+  } catch (e) {
+    if (!current() || sim !== owner || plan !== segment || !playing) return;
+    if (session?.motion) reading = session.motion.reading;
+    t = reading?.time ?? 0;
+    event("control_fault", { reason: e.message });
+    endLoop(e.message);
   }
+}
+function frame(now) {
+  if (session?.wait) updateVisionWait(now);
   w.refresh();
   requestAnimationFrame(frame);
 }
 try {
   w = world($("canvas"), dispatch);
   w.grid(grid);
+  onThemeChange((dark) => w.setTheme(dark));
+  applyTheme();
 } catch (err) {
   show(
-    "无法初始化三维视口",
-    "<p>请使用支持 WebGL 2 的桌面浏览器，开启图形加速后重新打开文件。</p>",
+    tr("无法初始化三维视口"),
+    "<p>" +
+      tr("请使用支持 WebGL 2 的桌面浏览器，开启图形加速后重新打开文件。") +
+      "</p>",
   );
   throw err;
 }
-$("status").textContent = "加载物理引擎";
+$("status").textContent = tr("加载物理引擎");
 document.querySelectorAll("header,main").forEach((el) => (el.inert = true));
 Promise.all([loadPhysics(), restoreConnections().catch(() => profile("local"))])
   .then(([engine, saved]) => {
@@ -3955,6 +4196,7 @@ Promise.all([loadPhysics(), restoreConnections().catch(() => profile("local"))])
     scene(location.hash === "#bench" ? 0 : 3);
     setTab(0);
     states();
+    solverClock.start(simulate);
     requestAnimationFrame(frame);
     document
       .querySelectorAll("header,main")
@@ -3962,9 +4204,9 @@ Promise.all([loadPhysics(), restoreConnections().catch(() => profile("local"))])
   })
   .catch((err) => {
     console.error(err);
-    $("status").textContent = "加载失败";
+    $("status").textContent = tr("加载失败");
     show(
-      "物理引擎初始化失败",
-      "请在启用 WebAssembly 和 WebGL 2 的浏览器中重新打开文件。",
+      tr("物理引擎初始化失败"),
+      tr("请在启用 WebAssembly 和 WebGL 2 的浏览器中重新打开文件。"),
     );
   });

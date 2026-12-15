@@ -3043,11 +3043,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "rua-motion"
+version = "0.1.0"
+
+[[package]]
 name = "rua-sim"
-version = "4.0.0"
+version = "0.2.0"
 dependencies = [
  "keyring",
  "rfd",
+ "rua-motion",
  "tauri",
  "tauri-build",
  "tauri-plugin-single-instance",

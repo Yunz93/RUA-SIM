@@ -1,3 +1,4 @@
+import { tr, message } from "./i18n/index.js";
 import * as T from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { STLLoader } from "three/addons/loaders/STLLoader.js";
@@ -259,7 +260,7 @@ export async function parseURDF(xml, files, root) {
 }
 function dispose(root) {
   root.traverse((o) => {
-    o.geometry?.dispose();
+    if (o.geometry && !o.geometry.userData?.shared) o.geometry.dispose();
     if (o.material) for (const m of [o.material].flat()) m.dispose();
   });
 }
@@ -343,13 +344,37 @@ function inspectG2(root) {
 export function inspectURDF(ic, download, onBind, bound, onG2) {
   const modal = $("inspector");
   modal.innerHTML =
-    '<div class="between"><h3>URDF 本体检查</h3><div class="tools"><button data-action="help" data-v="robot" title="使用帮助">' +
+    '<div class="between"><h3>' +
+    tr("URDF 本体检查") +
+    '</h3><div class="tools"><button data-action="help" data-v="robot" title="' +
+    tr("使用帮助") +
+    '">' +
     ic("help") +
-    '</button><button id="closeInspector" aria-label="关闭">' +
+    '</button><button id="closeInspector" aria-label="' +
+    tr("关闭") +
+    '">' +
     ic("x") +
-    '</button></div></div><div class="inbar"><button class="primary" id="importURDF">导入 URDF</button><button id="useG2">智元 G2</button><button id="useSample">旋转臂示例</button><button id="useGantry">直角坐标示例</button><input type="file" hidden multiple id="urdfReader" accept=".xml,.urdf,.stl,.obj"><span class="minor">请同时选择外部 STL / OBJ</span></div><div id="urdfError" role="alert"></div><div id="inspectorGrid"><div id="miniView"><button id="refit" title="恢复视角">' +
+    '</button></div></div><div class="inbar"><button class="primary" id="importURDF">' +
+    tr("导入 URDF") +
+    '</button><button id="useG2">' +
+    tr("智元 G2") +
+    '</button><button id="useSample">' +
+    tr("旋转臂示例") +
+    '</button><button id="useGantry">' +
+    tr("直角坐标示例") +
+    '</button><input type="file" hidden multiple id="urdfReader" accept=".xml,.urdf,.stl,.obj"><span class="minor">' +
+    tr("请同时选择外部 STL / OBJ") +
+    '</span></div><div id="urdfError" role="alert"></div><div id="inspectorGrid"><div id="miniView"><button id="refit" title="' +
+    tr("恢复视角") +
+    '">' +
     ic("focus") +
-    '</button></div><div id="jointPane"></div></div><div class="inbar"><button id="exportMap">导出关节配置</button><button id="backJoints" hidden>返回试动</button><button class="primary" id="bind" disabled>配置执行组 →</button></div>';
+    '</button></div><div id="jointPane"></div></div><div class="inbar"><button id="exportMap">' +
+    tr("导出关节配置") +
+    '</button><button id="backJoints" hidden>' +
+    tr("返回试动") +
+    '</button><button class="primary" id="bind" disabled>' +
+    tr("配置执行组 →") +
+    "</button></div>";
   modal.showModal();
   const el = $("miniView"),
     pane = $("jointPane");
@@ -401,7 +426,7 @@ export function inspectURDF(ic, download, onBind, bound, onG2) {
     const options = (id, list, value) => {
       const el = $(id);
       el.replaceChildren(
-        ...list.map((name) => new Option(name || "虚拟指垫", name)),
+        ...list.map((name) => new Option(name || tr("虚拟指垫"), name)),
       );
       el.value = value;
     };
@@ -416,12 +441,26 @@ export function inspectURDF(ic, download, onBind, bound, onG2) {
         (a, b) => chainTo(meta, b).length - chainTo(meta, a).length,
       )[0];
     pane.innerHTML =
-      '<h3>绑定执行组</h3><label>末端连杆</label><select id="tip"></select><div class="minor" id="chain"></div>' +
-      '<label>基座 X / Y（mm）</label><div class="coords"><input id="bx" type="number"><input id="by" type="number"></div>' +
-      '<label>工具中心 X / Y / Z（mm）</label><div class="coords"><input id="tx" type="number"><input id="ty" type="number"><input id="tz" type="number"></div>' +
-      '<label>平行夹爪 · 左指 / 右指</label><div class="coords"><select id="jl"></select><select id="jr"></select></div>' +
-      '<label>最大开度（mm）</label><input type="number" id="opening" min="10" max="300">' +
-      '<p class="minor">Z 轴向上 · 夹爪沿 X 轴开合</p>';
+      "<h3>" +
+      tr("绑定执行组") +
+      "</h3><label>" +
+      tr("末端连杆") +
+      '</label><select id="tip"></select><div class="minor" id="chain"></div>' +
+      "<label>" +
+      tr("基座 X / Y（mm）") +
+      '</label><div class="coords"><input id="bx" type="number"><input id="by" type="number"></div>' +
+      "<label>" +
+      tr("工具中心 X / Y / Z（mm）") +
+      '</label><div class="coords"><input id="tx" type="number"><input id="ty" type="number"><input id="tz" type="number"></div>' +
+      "<label>" +
+      tr("平行夹爪 · 左指 / 右指") +
+      '</label><div class="coords"><select id="jl"></select><select id="jr"></select></div>' +
+      "<label>" +
+      tr("最大开度（mm）") +
+      '</label><input type="number" id="opening" min="10" max="300">' +
+      '<p class="minor">' +
+      tr("Z 轴向上 · 夹爪沿 X 轴开合") +
+      "</p>";
     options("tip", [...meta.links.keys()], tip);
     function refresh(config) {
       const tip = $("tip").value;
@@ -440,7 +479,7 @@ export function inspectURDF(ic, download, onBind, bound, onG2) {
         chainTo(meta, tip)
           .filter((j) => j.type !== "fixed")
           .map((j) => j.name)
-          .join(" → ") || "无活动关节";
+          .join(" → ") || tr("无活动关节");
       const xyz = config?.tcp || [
         0,
         pair[0]?.offset.y || 0,
@@ -460,7 +499,7 @@ export function inspectURDF(ic, download, onBind, bound, onG2) {
     }
     refresh(old);
     $("tip").onchange = () => refresh(null);
-    $("bind").textContent = "应用到工作台";
+    $("bind").textContent = tr("应用到工作台");
     $("backJoints").hidden = false;
     $("bind").onclick = async () => {
       const emit = $("bind"),
@@ -487,7 +526,7 @@ export function inspectURDF(ic, download, onBind, bound, onG2) {
         onBind(arm);
         modal.close();
       } catch (e) {
-        if (seq === token) $("urdfError").textContent = e.message;
+        if (seq === token) $("urdfError").textContent = message(e.message);
       } finally {
         emit.disabled = false;
       }
@@ -495,10 +534,10 @@ export function inspectURDF(ic, download, onBind, bound, onG2) {
   }
   function describe() {
     $("bind").disabled = $("exportMap").disabled;
-    $("bind").textContent = "配置执行组 →";
+    $("bind").textContent = tr("配置执行组 →");
     $("bind").onclick = mapping;
     if (meta.g2) {
-      $("bind").textContent = "载入 G2 整机工位";
+      $("bind").textContent = tr("载入 G2 整机工位");
       $("bind").onclick = () => {
         modal.close();
         onG2();
@@ -518,23 +557,31 @@ export function inspectURDF(ic, download, onBind, bound, onG2) {
     const movable = meta.joints.filter((j) => j.type !== "fixed");
     add(
       "div",
-      meta.links.size + " 个连杆 · " + movable.length + " 个活动关节",
+      tr("{0} 个连杆 · {1} 个活动关节", meta.links.size, movable.length),
       "minor",
     );
-    add("div", "基座　" + meta.root, "minor");
+    add("div", tr("基座") + "　" + meta.root, "minor");
     if (!meta.g2) {
       const props = meta.joints.map((j) => j.physics);
       const skipped = props.reduce((n, p) => n + p.skippedMeshes, 0);
       add(
         "div",
-        `子连杆含 ${props.filter((p) => p.body).length} 组惯性数据、${props.flatMap((p) => p.collisions).length} 个基础碰撞体。仿真只使用所选执行链，缺失的活动连杆惯性用默认值补足。${skipped ? "未参与物理的网格碰撞体：" + skipped : ""}`,
+        tr(
+          "子连杆含 {0} 组惯性数据、{1} 个基础碰撞体。仿真只使用所选执行链，缺失的活动连杆惯性用默认值补足。",
+          props.filter((p) => p.body).length,
+          props.flatMap((p) => p.collisions).length,
+        ) + (skipped ? " " + tr("未参与物理的网格碰撞体") + " " + skipped : ""),
         "minor",
       );
     }
     if (meta.g2)
       add(
         "div",
-        `匹配内置 G2.urdf，使用随附网格。下方 ${movable.length - g2Source.mimic} 个主关节可调，${g2Source.mimic} 个关节联动。载入工位时恢复初始姿态。`,
+        tr(
+          "匹配内置 G2.urdf，使用随附网格。下方 {0} 个主关节可调，{1} 个关节联动。载入工位时恢复初始姿态。",
+          movable.length - g2Source.mimic,
+          g2Source.mimic,
+        ),
         "minor",
       );
     for (const j of movable.filter((j) => !j.mimic)) {
@@ -562,7 +609,7 @@ export function inspectURDF(ic, download, onBind, bound, onG2) {
       add("div", j.parent + " → " + j.child, "minor");
     }
     if (movable.length)
-      add("button", "关节复位", "outline").onclick = () => {
+      add("button", tr("关节复位"), "outline").onclick = () => {
         for (const j of movable.filter((j) => !j.mimic)) {
           j.value = j.initial;
           j.set(j.value);
@@ -616,7 +663,7 @@ export function inspectURDF(ic, download, onBind, bound, onG2) {
     } catch (e) {
       dispose(root);
       if (id === token) {
-        $("urdfError").textContent = e.message;
+        $("urdfError").textContent = message(e.message);
         $("bind").disabled = $("exportMap").disabled = true;
       }
     }
@@ -634,8 +681,9 @@ export function inspectURDF(ic, download, onBind, bound, onG2) {
       docs.length !== 1 ||
       files.reduce((sum, f) => sum + f.size, 0) > 64000000
     ) {
-      $("urdfError").textContent =
-        "请选择一个 URDF 和对应网格，总大小不超过 64 MB";
+      $("urdfError").textContent = tr(
+        "请选择一个 URDF 和对应网格，总大小不超过 64 MB",
+      );
       return;
     }
     await load(await docs[0].text(), files);

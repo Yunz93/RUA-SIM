@@ -1,5 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod servo;
+
 use std::{io::Write, path::Path};
 use tauri::{
     menu::{Menu, MenuItem},
@@ -81,6 +83,27 @@ async fn write_planner_key(mode: String, value: String) -> Result<(), String> {
     .map_err(|_| "无法写入系统凭据库")?
 }
 
+#[tauri::command]
+fn set_ui_locale(app: tauri::AppHandle, locale: String) -> Result<(), String> {
+    let english = locale == "en";
+    if let Some(menu) = app.menu() {
+        for item in menu.items().map_err(|err| err.to_string())? {
+            if let Some(sub) = item.as_submenu() {
+                if let Some(entry) = sub.get("settings") {
+                    if let Some(settings) = entry.as_menuitem() {
+                        settings.set_text(if english { "Workbench settings…" } else { "工作台配置…" })
+                            .map_err(|err| err.to_string())?;
+                        #[cfg(not(target_os = "macos"))]
+                        sub.set_text(if english { "Workbench" } else { "工作台" })
+                            .map_err(|err| err.to_string())?;
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
@@ -107,7 +130,7 @@ fn main() {
                 }
             }
         })
-        .invoke_handler(tauri::generate_handler![save_export, read_planner_key, write_planner_key])
+        .invoke_handler(tauri::generate_handler![servo::servo_batch, set_ui_locale, save_export, read_planner_key, write_planner_key])
         .run(tauri::generate_context!())
         .expect("RUA SIM failed to start");
 }

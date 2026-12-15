@@ -1,3 +1,4 @@
+import { invalidAxis } from "../runtime/kernel.ts";
 // System 0. Mechanical commands use the solver clock and are independent of tasks.
 export const dt = 0.002;
 export class PathError extends Error {
@@ -26,14 +27,7 @@ export function validateSetpoint(group, cmd, time) {
 export function validateJoints(group, q, time) {
   if (q?.length !== group.active.length)
     throw new PathError("关节维度与执行组不匹配", time);
-  for (let i = 0; i < q.length; i++) {
-    const j = group.active[i],
-      value = q[i];
-    if (
-      !Number.isFinite(value) ||
-      (j.type !== "continuous" &&
-        (value < j.min - 1e-8 || value > j.max + 1e-8))
-    )
-      throw new PathError("关节位置超限 · " + j.name, time);
-  }
+  const index = invalidAxis(group.active, q);
+  if (index >= 0)
+    throw new PathError("关节位置超限 · " + group.active[index].name, time);
 }

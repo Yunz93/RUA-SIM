@@ -1,3 +1,4 @@
+import { directServo } from "../runtime/servo.ts";
 import { robots } from "../robots/catalog.js";
 // Kinematic tree derived from AgiBot's G2 crs / Omnipicker Xacro (see assets/g2/NOTICE.md).
 import model from "../../assets/g2/model.json" with { type: "json" };
@@ -203,6 +204,42 @@ function visit(parent) {
 }
 visit("base_link");
 export const jointNames = ordered.map((j) => j.name);
+const KIND_OTHER = 0,
+  KIND_BODY = 1,
+  KIND_DRIVE = 2,
+  KIND_STEER = 3,
+  KIND_HEAD = 4,
+  KIND_ARM = 5,
+  KIND_GRIPPER = 6;
+const orderedMeta = ordered.map((j) => {
+  const k = kind(j);
+  const code =
+    k === "body"
+      ? KIND_BODY
+      : k === "drive"
+        ? KIND_DRIVE
+        : k === "steer"
+          ? KIND_STEER
+          : k === "head"
+            ? KIND_HEAD
+            : k === "arm"
+              ? KIND_ARM
+              : k === "gripper"
+                ? KIND_GRIPPER
+                : KIND_OTHER;
+  return {
+    code,
+    subIndex: Number(j.child.at(-1)) - 1,
+    gripperSide: j.child.startsWith("gripper_l")
+      ? "l"
+      : j.child.startsWith("gripper_r")
+        ? "r"
+        : "",
+    ratio: j.ratio ?? 1,
+    mimicOffset: j.mimicOffset ?? 0,
+    name: j.name,
+  };
+});
 const params = {
   drive: [85, 4, 0.002],
   steer: [700, 15, 0.015],
@@ -218,7 +255,43 @@ export function bodyProgram(group, other) {
     ),
   );
   const armIndices = group.names.map((name) => jointNames.indexOf(name));
-  function command(t, q, width) {
+  const armDefaults = orderedMeta.map((m) => lookup[m.name] ?? 0);
+  const side = group.side;
+  // Each actuator reads a named input channel, with affine calibration.
+  // Encode the map only when binding a new arm or posture.
+  const mapping = Float64Array.from(
+    orderedMeta.flatMap((m, idx) => {
+      const k = armIndices.indexOf(idx);
+      if (k >= 0) return [5 + k, 1, 0];
+      switch (m.code) {
+        case KIND_BODY:
+          return [
+            0,
+            group.posture[m.subIndex] - neutral[m.subIndex],
+            neutral[m.subIndex],
+          ];
+        case KIND_DRIVE:
+          return [1, 1, 0];
+        case KIND_HEAD:
+          return m.subIndex === 0
+            ? [2, 1, 0]
+            : m.subIndex === 2
+              ? [3, 1, 0]
+              : [0, 0, 0];
+        case KIND_GRIPPER:
+          return m.gripperSide === side
+            ? [4, -m.ratio, m.mimicOffset]
+            : [0, 0, m.mimicOffset - (0.094 / 0.144) * m.ratio];
+        case KIND_ARM:
+          return [0, 0, armDefaults[idx]];
+        default:
+          return [0, 0, 0];
+      }
+    }),
+  );
+  function sample(t, q, width, out) {
+    if (q?.length !== armIndices.length)
+      throw new PathError("整机伺服指令无效", t);
     const rig = group.rig;
     const gaze = rig?.gazeAt?.(t) ?? rig?.gaze;
     const withdrawing = rig?.withdraw !== undefined && t >= rig.withdraw;
@@ -233,46 +306,23 @@ export function bodyProgram(group, other) {
       v = smooth(u),
       head = group.sign;
     const hand = Math.min(0.77, Math.max(0, (width * 0.3) / 0.144));
-    const result = ordered.map((j) => {
-      const i = Number(j.child.at(-1)) - 1;
-      switch (kind(j)) {
-        case "body":
-          return neutral[i] + (group.posture[i] - neutral[i]) * v;
-        case "drive":
-          return (v * approach) / wheelRadius;
-        case "head":
-          if (gaze) return [gaze.pan, 0, gaze.tilt][i] * (withdrawing ? v : 1);
-          return (
-            [
-              head *
-                0.23 *
-                (group.dockSeconds ? 1 : 1 - smooth(clip((t - 4.2) / 3.1))),
-              0,
-              0.44,
-            ][i] * v
-          );
-        case "arm":
-          return lookup[j.name];
-        case "gripper":
-          return (
-            -(j.child.startsWith("gripper_" + group.side)
-              ? hand
-              : 0.094 / 0.144) *
-              (j.ratio ?? 1) +
-            (j.mimicOffset ?? 0)
-          );
-        default:
-          return 0;
-      }
-    });
-    armIndices.forEach((idx, i) => (result[idx] = q[i]));
-    return result;
+    const headPan = gaze
+      ? gaze.pan * (withdrawing ? v : 1)
+      : head *
+        0.23 *
+        (group.dockSeconds ? 1 : 1 - smooth(clip((t - 4.2) / 3.1))) *
+        v;
+    const headTilt = gaze ? gaze.tilt * (withdrawing ? v : 1) : 0.44 * v;
+    const driveVal = (v * approach) / wheelRadius;
+    out.set([v, driveVal, headPan, headTilt, hand]);
+    out.set(q, 5);
   }
-  return { command, armIndices };
+  const program = { inputs: 5 + armIndices.length, mapping, sample };
+  return { command: directServo(program), armIndices, program };
 }
 export function wholeDynamics(group, friction) {
   let other = g2Groups().find((g) => g.side !== group.side);
-  let { command, armIndices } = bodyProgram(group, other);
+  let { command, armIndices, program } = bodyProgram(group, other);
   let active = group;
   const servos = [],
     wheels = [],
@@ -358,15 +408,24 @@ export function wholeDynamics(group, friction) {
     return xml + "</body>";
   }
   const bodies = body("base_link");
-  const init = command(0, group.initial, group.opening / 0.3);
+  const wheelSet = new Set(wheels);
+  const armGeomSet = new Set(armGeoms);
+  const rootQInv = rootQ.clone().invert();
+  const identityQ = new Q();
+  const scratchQ = new Q();
+  const hitWheels = new Set();
+  const init = Array.from(command(0, group.initial, group.opening / 0.3));
 
   const neutralPose = [...startQ, ...init];
   function drive(data, t, gap, q) {
     const cmd = group.manual ? group.manual() : command(t, q, gap),
       u = data.ctrl,
       bias = data.qfrc_bias;
-    if (cmd.length !== ordered.length || !cmd.every(Number.isFinite))
+    if (cmd.length !== ordered.length)
       throw new PathError("整机伺服指令无效", t);
+    for (let i = 0; i < cmd.length; i++) {
+      if (!Number.isFinite(cmd[i])) throw new PathError("整机伺服指令无效", t);
+    }
     u.set(cmd);
     data.qfrc_applied.set(bias.subarray(6, 6 + cmd.length), 6);
   }
@@ -379,17 +438,19 @@ export function wholeDynamics(group, friction) {
     peakTilt = 0,
     armCollision = false,
     limitExcess = 0;
+  function orientationTilt(q) {
+    return scratchQ
+      .set(q[4], q[5], q[6], q[3])
+      .multiply(rootQInv)
+      .angleTo(identityQ);
+  }
   function feedback(q) {
     const body = Array.from(q.slice(0, 7 + ordered.length));
-    const base = body.slice(0, 3);
-    const rotation = new Q(q[4], q[5], q[6], q[3]).multiply(
-      rootQ.clone().invert(),
-    );
-    const tilt = rotation.angleTo(new Q());
-    const err = Math.hypot(base[0], -base[2] - dock);
+    const tilt = orientationTilt(q);
+    const err = Math.hypot(body[0], -body[2] - dock);
     return {
       body,
-      base_xyz_m: [base[0], -base[2], base[1]],
+      base_xyz_m: [body[0], -body[2], body[1]],
       docking_error_m: err,
       orientation_error_rad: tilt,
       wheels: wheelCount,
@@ -400,6 +461,48 @@ export function wholeDynamics(group, friction) {
       limitExcess,
     };
   }
+  function evaluateContacts(t, q) {
+    wheelCount = hitWheels.size;
+    // During manual steering the contact solver can drop wheel contacts
+    // for 1–3 samples. Preserve the raw reading and latch a persistent loss.
+    const steering = group.manual && Math.abs(q[7 + steeringIndex]) > 0.01;
+    supportLossSamples = t > 0.1 && wheelCount < 3 ? supportLossSamples + 1 : 0;
+    if (t > 0.1 && (!steering || supportLossSamples >= 4 || wheelCount >= 3))
+      minWheels = Math.min(minWheels, wheelCount);
+    const bodyLen = 7 + ordered.length;
+    for (let i = 0; i < bodyLen; i++) {
+      if (!Number.isFinite(q[i])) return "整机反馈缺失";
+    }
+    const tilt = orientationTilt(q);
+    const err = Math.hypot(q[0], -q[2] - dock);
+    peakTilt = Math.max(peakTilt, tilt);
+    if (
+      !group.manual &&
+      !group.rig?.atHome &&
+      !(group.rig?.withdraw <= t) &&
+      t >=
+        (group.rig?.dockStart ?? 0) +
+          (group.rig?.dockSeconds
+            ? group.rig.dockSeconds + 0.4
+            : group.dockSeconds
+              ? group.dockSeconds + 0.4
+              : 2.8)
+    )
+      dockError = Math.max(dockError, err);
+    for (let i = 0; i < ordered.length; i++) {
+      const j = ordered[i];
+      if (j.type !== "continuous") {
+        const v = q[i + 7];
+        if (v - j.max > limitExcess) limitExcess = v - j.max;
+        if (j.min - v > limitExcess) limitExcess = j.min - v;
+      }
+    }
+    if (peakTilt > 0.035 || minWheels < 3) return "底盘姿态或支撑轮异常";
+    if (dockError > 0.005) return "停靠误差超过 5 mm";
+    if (armCollision) return "臂身碰撞";
+    if (limitExcess > 0.001) return "关节限位超差";
+    return "";
+  }
   return {
     bodies,
     assets,
@@ -407,6 +510,9 @@ export function wholeDynamics(group, friction) {
     actuators: servos.join(""),
     neutralPose,
     drive,
+    get program() {
+      return group.manual ? null : program;
+    },
     get armIndices() {
       return armIndices;
     },
@@ -414,67 +520,43 @@ export function wholeDynamics(group, friction) {
       if (active.id === next.id && active.posture === next.posture) return;
       if (active.side !== next.side) other = active;
       active = { ...next, rig: group.rig, dockSeconds: group.dockSeconds };
-      ({ command, armIndices } = bodyProgram(active, other));
+      ({ command, armIndices, program } = bodyProgram(active, other));
     },
     feedback,
     index(n) {
       return tips[active.side].map((id) => baseIndex(n) + id);
     },
-    check(c, n, t, baseId, floorId, q) {
-      const hit = new Set();
+    checkPairs(pairs, n, t, baseId, floorId, q) {
+      const base = baseIndex(baseId);
+      hitWheels.clear();
       for (let i = 0; i < n; i++) {
-        const p = c.get(i),
-          a = p.geom1,
-          b = p.geom2;
-        p.delete();
-        const id =
-          (a === floorId ? b : b === floorId ? a : -1) - baseIndex(baseId);
-        if (wheels.includes(id)) hit.add(id);
-        if (
-          armGeoms.includes(a - baseIndex(baseId)) ||
-          armGeoms.includes(b - baseIndex(baseId))
-        )
+        const a = pairs[i * 2],
+          b = pairs[i * 2 + 1];
+        const id = (a === floorId ? b : b === floorId ? a : -1) - base;
+        if (wheelSet.has(id)) hitWheels.add(id);
+        if (armGeomSet.has(a - base) || armGeomSet.has(b - base))
           armCollision = true;
       }
-      wheelCount = hit.size;
-      // During manual steering the contact solver can drop wheel contacts
-      // for 1–3 samples. Preserve the raw reading and latch a persistent loss.
-      const steering = group.manual && Math.abs(q[7 + steeringIndex]) > 0.01;
-      supportLossSamples =
-        t > 0.1 && wheelCount < 3 ? supportLossSamples + 1 : 0;
-      if (t > 0.1 && (!steering || supportLossSamples >= 4 || wheelCount >= 3))
-        minWheels = Math.min(minWheels, wheelCount);
-      const pose = feedback(q);
-      peakTilt = Math.max(peakTilt, pose.orientation_error_rad);
-      if (
-        !group.manual &&
-        !group.rig?.atHome &&
-        !(group.rig?.withdraw <= t) &&
-        t >=
-          (group.rig?.dockStart ?? 0) +
-            (group.rig?.dockSeconds
-              ? group.rig.dockSeconds + 0.4
-              : group.dockSeconds
-                ? group.dockSeconds + 0.4
-                : 2.8)
-      )
-        dockError = Math.max(dockError, pose.docking_error_m);
-      ordered.forEach((j, i) => {
-        if (j.type !== "continuous")
-          limitExcess = Math.max(
-            limitExcess,
-            q[i + 7] - j.max,
-            j.min - q[i + 7],
-          );
-      });
-      return wholeError({
-        ...pose,
-        peakTilt,
-        minWheels,
-        dockError,
-        armCollision,
-        limitExcess,
-      });
+      return evaluateContacts(t, q);
+    },
+    check(c, n, t, baseId, floorId, q) {
+      const base = baseIndex(baseId);
+      hitWheels.clear();
+      for (let i = 0; i < n; i++) {
+        const p = c.get(i);
+        let a, b;
+        try {
+          a = p.geom1;
+          b = p.geom2;
+        } finally {
+          p.delete();
+        }
+        const id = (a === floorId ? b : b === floorId ? a : -1) - base;
+        if (wheelSet.has(id)) hitWheels.add(id);
+        if (armGeomSet.has(a - base) || armGeomSet.has(b - base))
+          armCollision = true;
+      }
+      return evaluateContacts(t, q);
     },
   };
 }

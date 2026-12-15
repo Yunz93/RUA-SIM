@@ -47,6 +47,13 @@ const b = {
 const objects = [a, b, c],
   items = liveObservation(objects);
 assert.deepEqual(localPair("交换两个物品的位置", items).ids, ["a", "c"]);
+assert.deepEqual(
+  localPair("Swap the orange and blue cubes", [
+    ...items,
+    { ...a, id: "d", name: "青色小圆柱", role: "target" },
+  ]).ids,
+  ["a", "c"],
+);
 assert.deepEqual(localPair("互换 #c 和 #a", items).ids, ["c", "a"]);
 assert.throws(() => localPair("交换 #a 和 #b", items));
 assert.throws(() =>

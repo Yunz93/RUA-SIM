@@ -16,14 +16,21 @@ export function gateway({
   const html = readFileSync(new URL("../dist/RUA-SIM.html", import.meta.url));
   const upstream = url && endpoint(url);
   return http.createServer(async (req, res) => {
-    const origin = "http://127.0.0.1:" + req.socket.localPort;
+    const port = req.socket.localPort;
+    const allowedHosts = new Set(["127.0.0.1:" + port, "localhost:" + port]);
+    const allowedOrigins = new Set([
+      "http://127.0.0.1:" + port,
+      "http://localhost:" + port,
+    ]);
     res.setHeader("Cache-Control", "no-store");
     res.setHeader("X-Frame-Options", "DENY");
     const reject = (status) => {
-      res.writeHead(status);
-      res.end();
+      if (!res.writableEnded && !res.destroyed) {
+        res.writeHead(status);
+        res.end();
+      }
     };
-    if (req.headers.host !== origin.slice(7)) return reject(403);
+    if (!allowedHosts.has(req.headers.host)) return reject(403);
     if (req.method === "GET" && req.url === "/") {
       res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
       return res.end(html);
@@ -31,20 +38,28 @@ export function gateway({
     if (req.method !== "POST" || req.url !== "/v1/chat/completions")
       return reject(404);
     if (
-      req.headers.origin !== origin ||
+      !allowedOrigins.has(req.headers.origin) ||
       !req.headers["content-type"]?.startsWith("application/json")
     )
       return reject(403);
     if (!upstream) return reject(503);
     let deadline;
     try {
-      let body = "";
-      req.setEncoding("utf8");
+      const chunks = [];
+      let totalBytes = 0;
       for await (const chunk of req) {
-        body += chunk;
-        if (body.length > 1024 * 1024) return reject(413);
+        const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+        totalBytes += buf.length;
+        if (totalBytes > 1024 * 1024) {
+          reject(413);
+          req.destroy();
+          return;
+        }
+        chunks.push(buf);
       }
-      const { messages, model } = JSON.parse(body);
+      const { messages, model } = JSON.parse(
+        Buffer.concat(chunks).toString("utf8"),
+      );
       if (
         !Array.isArray(messages) ||
         typeof model !== "string" ||
@@ -74,13 +89,18 @@ export function gateway({
       });
       if (!out.ok) return reject(out.status);
       const data = await out.json();
+      const replyContent = data?.choices?.[0]?.message?.content;
+      if (typeof replyContent !== "string" && !Array.isArray(replyContent)) {
+        console.error("[gateway] malformed upstream payload: missing choices[0].message.content");
+        return reject(502);
+      }
       // Opt-in test observer, after inference. Never forward credentials or headers.
       onCompletion?.({
         model,
         messages,
         response_id: data.id,
         response_model: data.model,
-        content: data.choices[0].message.content,
+        content: replyContent,
         usage: data.usage,
         finish_reason: data.choices[0].finish_reason,
         timings: data.timings,
@@ -88,10 +108,13 @@ export function gateway({
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(
         JSON.stringify({
-          choices: [{ message: { content: data.choices[0].message.content } }],
+          choices: [{ message: { content: replyContent } }],
         }),
       );
-    } catch {
+    } catch (err) {
+      if (!deadline?.aborted) {
+        console.error("[gateway] upstream error:", err?.name || "Error");
+      }
       if (!res.destroyed) reject(deadline?.aborted ? 504 : 502);
     }
   });

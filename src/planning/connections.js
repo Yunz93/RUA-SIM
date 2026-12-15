@@ -7,8 +7,13 @@ import {
 
 const storageKey = "rua.planner.v1";
 
-const native = window.__TAURI__?.core;
+const native = typeof window !== "undefined" ? window.__TAURI__?.core : null;
 export const desktopKeys = !!native;
+export const canRememberKeys = () =>
+  desktopKeys ||
+  (typeof crypto !== "undefined" &&
+    !!crypto.subtle &&
+    typeof indexedDB !== "undefined");
 export const defaults = {
   mode: "local",
   perception: "vision",
@@ -20,6 +25,15 @@ export const defaults = {
 
 // Web keys are opt-in. Same-origin scripts can use this non-exportable key.
 async function browserKey(mode, endpoint, value) {
+  if (
+    typeof crypto === "undefined" ||
+    !crypto.subtle ||
+    typeof indexedDB === "undefined"
+  ) {
+    if (value === undefined) return "";
+    if (!value) return;
+    throw Error("当前环境不支持加密保存密钥，请仅本次使用");
+  }
   const bytes = new TextEncoder();
   let record;
   if (value) {
@@ -125,8 +139,13 @@ function persist(mode, next) {
   profiles = next;
 }
 export async function restoreConnections() {
-  const stored = JSON.parse(localStorage.getItem(storageKey) || "null");
-  if (!stored) return profile("local");
+  let stored = null;
+  try {
+    stored = JSON.parse(localStorage.getItem(storageKey) || "null");
+  } catch {
+    return profile("local");
+  }
+  if (!stored || typeof stored !== "object") return profile("local");
   const next = {};
   for (const mode of remoteModes) {
     const saved = stored.profiles?.[mode];
@@ -179,8 +198,13 @@ export async function saveConnection(c, remember) {
   }
 }
 export async function clearConnections() {
-  for (const mode of remoteModes)
-    if (profiles[mode]?.remember) await credential(profiles[mode], "");
+  for (const mode of remoteModes) {
+    if (profiles[mode]?.remember) {
+      try {
+        await credential(profiles[mode], "");
+      } catch {}
+    }
+  }
   localStorage.removeItem(storageKey);
   profiles = {};
 }

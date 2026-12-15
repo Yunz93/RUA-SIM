@@ -11,7 +11,9 @@ try {
   const p = await browser.newPage({ viewport: { width: 960, height: 640 } });
   await p.route("**/*", (route) => {
     const url = new URL(route.request().url());
-    if (!["/index.html", "/workbench.js"].includes(url.pathname))
+    if (
+      !["/index.html", "/workbench.js", "/mujoco.wasm"].includes(url.pathname)
+    )
       return route.abort();
     return route.fulfill({
       path: "dist" + url.pathname,
@@ -102,6 +104,16 @@ try {
   await p.click("header [data-action=help]");
   await p.keyboard.press("Escape");
   assert.equal(await p.textContent("#status"), "闭环已暂停");
+  const pausedAt = await p.textContent("#runtime");
+  await p.selectOption("#locale", "en");
+  assert.equal(await p.textContent("#status"), "Task paused");
+  assert.equal(await p.textContent("#runtime"), pausedAt);
+  assert.ok(
+    (await p.textContent(".objective .loop-info")).includes(instruction),
+  );
+  assert.equal(await p.inputValue("#speed"), "1.5");
+  await p.selectOption("#locale", "zh-CN");
+  assert.equal(await p.textContent("#status"), "闭环已暂停");
   await act("expand");
   assert.equal(
     await p.evaluate(
@@ -115,61 +127,65 @@ try {
   assert.equal(await p.textContent("#status"), "已终止");
   await p.keyboard.press("Escape");
   await act("reset");
-  for (const [width, height] of [
-    [320, 640],
-    [375, 812],
-    [760, 750],
-    [761, 700],
-    [960, 860],
-    [1040, 640],
-    [1041, 640],
-    [1150, 700],
-    [1230, 775],
-    [1231, 800],
-    [1360, 860],
-    [960, 640],
-  ]) {
-    await p.setViewportSize({ width, height });
-    await p.waitForFunction(
-      () =>
-        document.querySelector("#toggleTree").getAttribute("aria-expanded") ===
-        String(innerWidth > 1040),
-    );
-    const issues = await p.evaluate(() => {
-      const errors = [];
-      for (const selector of [
-        "header",
-        "main",
-        "#rail",
-        ".hud.top",
-        ".hud.bottom",
-        "#console .tabrow",
-        "#rightTabs",
-        ".objective .command",
-        "footer",
-      ]) {
-        const el = document.querySelector(selector);
-        if (el.scrollWidth > el.clientWidth + 1)
-          errors.push([selector, el.clientWidth, el.scrollWidth]);
-      }
-      for (const [a, b] of [
-        [".cameraPicker", ".top .strip"],
-        ["#meter", ".bottom .strip"],
-        [".playbar", "header .tools"],
-      ]) {
-        if (
-          document.querySelector(a).getBoundingClientRect().right >
-          document.querySelector(b).getBoundingClientRect().left
-        )
-          errors.push([a, b]);
-      }
-      return errors;
-    });
-    assert.deepEqual(
-      issues,
-      [],
-      "layout at " + width + " " + JSON.stringify(issues),
-    );
+  for (const language of ["en", "zh-CN"]) {
+    await p.selectOption("#locale", language);
+    for (const [width, height] of [
+      [320, 640],
+      [375, 812],
+      [760, 750],
+      [761, 700],
+      [960, 860],
+      [1040, 640],
+      [1041, 640],
+      [1150, 700],
+      [1230, 775],
+      [1231, 800],
+      [1360, 860],
+      [960, 640],
+    ]) {
+      await p.setViewportSize({ width, height });
+      await p.waitForFunction(
+        () =>
+          document
+            .querySelector("#toggleTree")
+            .getAttribute("aria-expanded") === String(innerWidth > 1040),
+      );
+      const issues = await p.evaluate(() => {
+        const errors = [];
+        for (const selector of [
+          "header",
+          "main",
+          "#rail",
+          ".hud.top",
+          ".hud.bottom",
+          "#console .tabrow",
+          "#rightTabs",
+          ".objective .command",
+          "footer",
+        ]) {
+          const el = document.querySelector(selector);
+          if (el.scrollWidth > el.clientWidth + 1)
+            errors.push([selector, el.clientWidth, el.scrollWidth]);
+        }
+        for (const [a, b] of [
+          [".cameraPicker", ".top .strip"],
+          ["#meter", ".bottom .strip"],
+          [".playbar", "header .tools"],
+        ]) {
+          if (
+            document.querySelector(a).getBoundingClientRect().right >
+            document.querySelector(b).getBoundingClientRect().left
+          )
+            errors.push([a, b]);
+        }
+        return errors;
+      });
+      assert.deepEqual(
+        issues,
+        [],
+        "layout at " + width + " " + JSON.stringify(issues),
+      );
+    }
   }
   console.log(
     "PASS scene drawer, direct controls, expanded loop controls and responsive layout",
@@ -220,6 +236,50 @@ try {
     console.log("Stable footer", width, samples[0], samples.at(-1));
     await p.locator("header [data-action=reset]").click();
   }
+  await act("settings");
+  await p.selectOption("#settingsLocale", "en");
+  assert.equal(await p.getAttribute("html", "lang"), "en");
+  assert.equal(await p.inputValue("#locale"), "en");
+  assert.match(await p.locator("#modal").innerText(), /Workbench settings/);
+  await p.keyboard.press("Escape");
+  await p.reload();
+  await p.waitForSelector("#play svg");
+  assert.equal(await p.textContent("#status"), "Ready");
+  assert.equal(await p.title(), "RUA SIM · Simulation Workbench");
+  assert.equal(await p.getAttribute("#view", "aria-label"), "Camera view");
+  assert.doesNotMatch(
+    (await p.locator("body").innerText()).replaceAll("简体中文", ""),
+    /\p{Script=Han}/u,
+  );
+  await act("help");
+  for (const topic of await p.locator("#helpPage [data-topic]").all()) {
+    await topic.click();
+    assert.doesNotMatch(
+      await p.locator("#helpPage").innerText(),
+      /\p{Script=Han}/u,
+    );
+  }
+  await p.keyboard.press("Escape");
+  await act("language");
+  assert.match(
+    await p.inputValue("#instruction"),
+    /Put the small orange cube #a in the gray tray #b/,
+  );
+  await p.fill("#instruction", "Put the blue cube in the gray tray");
+  await p.click("#ask");
+  await p.waitForSelector("#preview.success");
+  assert.match(await p.textContent("#preview"), /Small blue cube #c/);
+  await p.keyboard.press("Escape");
+  await p.selectOption("#locale", "zh-CN");
+  await act("language");
+  assert.equal(
+    await p.inputValue("#instruction"),
+    "Put the blue cube in the gray tray",
+  );
+  await p.keyboard.press("Escape");
+  console.log(
+    "PASS English settings, persistence, help, task preview and back",
+  );
   const base = "https://api.deepseek.com";
   const endpoint = base + "/chat/completions";
   const requests = [];
@@ -304,6 +364,13 @@ try {
     await exchange.last().locator("pre").innerText(),
     /观测到两个方块/,
   );
+  const originalReply = await exchange.last().locator("pre").innerText();
+  await p.selectOption("#locale", "en");
+  assert.match(await exchange.first().textContent(), /Cloud · Round 1/);
+  assert.equal(await exchange.last().locator("pre").innerText(), originalReply);
+  assert.ok(await exchange.last().locator("pre").isVisible());
+  assert.equal(requests.length, 1);
+  await p.selectOption("#locale", "zh-CN");
   const reopen = async () => {
     await p.reload();
     await ready();
@@ -347,7 +414,16 @@ try {
   assert.equal(await p.inputValue("#mode"), "local");
   await p.selectOption("#mode", "chat");
   assert.equal(await p.inputValue("#key"), "");
-  assert.equal(await p.inputValue("#url"), "");
+  // The loopback gateway suggests its own endpoint after all profiles are cleared.
+  assert.equal(
+    await p.inputValue("#url"),
+    "http://localhost/v1/chat/completions",
+  );
+  assert.equal(
+    await p.evaluate(() => localStorage.getItem("rua.planner.v1")),
+    null,
+  );
+  assert.equal(await p.inputValue("#model"), "");
   assert.equal(requests.length, 1);
   console.log(
     "PASS planner reload, key isolation, session-only mode and clear",

@@ -1,3 +1,4 @@
+import { speedViolation } from "../runtime/kernel.ts";
 // System 1 resolves Cartesian requests into bounded joint trajectories.
 import { PathError, validateJoints } from "./servo.js";
 const clamp = (v, min, max) => Math.min(max, Math.max(min, v));
@@ -34,29 +35,15 @@ export function compilePath(
     }
     if (group.active) {
       validateJoints(group, q, time);
-      if (i)
-        group.active.forEach((j, k) => {
-          const delta = Math.abs(q[k] - seed[k]);
-          if (!(delta <= j.velocity * dt + (firstFault ? 0.0002 : 1e-9))) {
-            // Offline previews report the first failure. A model can use the
-            // worst ratio across a reachable segment to choose its new duration.
-            if (firstFault)
-              throw new PathError(
-                "速度超限 · " + j.name + " @ " + time.toFixed(2) + " s",
-                time,
-              );
-            const ratio = delta / dt / j.velocity;
-            if (!worst || ratio > worst.ratio)
-              worst = {
-                ratio,
-                time,
-                joint: j.name,
-                required_velocity: delta / dt,
-                max_velocity: j.velocity,
-                unit: j.type === "prismatic" ? "m/s" : "rad/s",
-              };
-          }
-        });
+      const excess = i && speedViolation(group.active, seed, q, dt, firstFault);
+      if (excess) {
+        if (firstFault)
+          throw new PathError(
+            "速度超限 · " + excess.joint + " @ " + time.toFixed(2) + " s",
+            time,
+          );
+        if (!worst || excess.ratio > worst.ratio) worst = { ...excess, time };
+      }
       knots.push(q);
       seed = q;
     }

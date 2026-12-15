@@ -1,10 +1,14 @@
 {
   "name": "rua-sim",
-  "version": "4.0.0",
+  "version": "0.2.0",
   "description": "Robot pick-and-place simulation with MuJoCo, Three.js and Tauri",
   "scripts": {
     "build": "node scripts/build.mjs",
-    "test": "node tests/unit/physics-test.mjs && node tests/unit/protocol-test.mjs && node tests/unit/compatibility-test.mjs && node tests/unit/policy-test.mjs && node tests/unit/g2-test.mjs && node tests/ui/workbench.mjs && node tests/ui/e2e.mjs && node tests/ui/g2.mjs && npm run test:loop && npm run test:exchange",
+    "typecheck": "tsc --noEmit",
+    "bench:motion": "node scripts/bench-motion.mjs",
+    "test:core": "cargo test --locked --manifest-path core/Cargo.toml && npm run typecheck && node tests/unit/runtime-test.mjs",
+    "test": "npm run test:workbench && npm run test:loop && npm run test:exchange",
+    "test:workbench": "node tests/unit/physics-test.mjs && node tests/unit/protocol-test.mjs && node tests/unit/compatibility-test.mjs && node tests/unit/policy-test.mjs && node tests/unit/g2-test.mjs && node tests/ui/workbench.mjs && node tests/ui/e2e.mjs && node tests/ui/g2.mjs && node tests/unit/improvements-test.mjs",
     "test:exchange": "node tests/unit/exchange-test.mjs && node tests/ui/exchange.mjs vision",
     "test:loop": "node tests/unit/layers-test.mjs && node tests/unit/loop-test.mjs && node tests/unit/motion-test.mjs && node tests/ui/loop.mjs && node tests/ui/tasks.mjs",
     "test:vision:native": "node tests/ui/vision.mjs --native",
@@ -20,7 +24,7 @@
     "build:desktop": "node scripts/build.mjs --desktop",
     "desktop:dev": "tauri dev",
     "desktop:build": "tauri build",
-    "test:desktop": "node tests/unit/connection-test.mjs && node tests/ui/desktop.mjs",
+    "test:desktop": "node tests/ui/runtime.mjs && node tests/unit/i18n-test.mjs && node tests/unit/connection-test.mjs && node tests/ui/desktop.mjs",
     "field:export": "node tools/field/export.mjs"
   },
   "type": "module",
@@ -34,6 +38,7 @@
   "private": true,
   "devDependencies": {
     "@tauri-apps/cli": "2.13.1",
-    "prettier": "^3.10.2"
+    "prettier": "^3.10.2",
+    "typescript": "~5.9.3"
   }
 }

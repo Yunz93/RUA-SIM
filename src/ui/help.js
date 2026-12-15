@@ -1,8 +1,10 @@
+import { tr, locale } from "./i18n/index.js";
+import english from "./i18n/help.js";
 import { maxRounds } from "../planning/loop.js";
 import { plannerTimeoutMs } from "../planning/planner.js";
 import { g2Source } from "../simulation/g2.js";
 
-const topics = {
+const chinese = {
   start: [
     "运行任务",
     "play",
@@ -87,12 +89,13 @@ const topics = {
 
 // A second native dialog keeps the underlying form, its draft and its focus.
 export function openHelp(topic, icon) {
+  const topics = locale === "en" ? english : chinese;
   const page = document.getElementById("helpPage");
   if (!page.children.length) {
-    page.innerHTML = `<div class="between"><h3 id="helpTitle">使用帮助</h3>
-      <button aria-label="关闭帮助" autofocus>${icon("x")}</button></div>
+    page.innerHTML = `<div class="between"><h3 id="helpTitle">${tr("使用帮助")}</h3>
+      <button aria-label="${tr("关闭帮助")}" autofocus>${icon("x")}</button></div>
       <div class="helpLayout">
-        <div class="helpTopics" role="navigation" aria-label="帮助主题">
+        <div class="helpTopics" role="navigation" aria-label="${tr("帮助主题")}">
           ${Object.entries(topics)
             .map(
               ([id, [label, glyph]]) =>

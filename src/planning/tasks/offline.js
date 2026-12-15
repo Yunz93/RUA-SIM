@@ -1,24 +1,23 @@
+import { objectTerms } from "./object-terms.js";
 const ensure = (ok, why) => {
   if (!ok) throw Error(why);
 };
 const synonyms = {
-  方块: ["方块", "立方体", "方形块", "cube"],
-  圆柱: ["圆柱", "柱体", "cylinder"],
-  长方体: ["长方体", "长方块", "cuboid"],
-  球体: ["球", "ball"],
-  圆盘: ["圆盘", "disk"],
-  托盘: ["托盘", "盘子", "tray"],
+  方块: ["方块", "立方体", "方形块"],
+  圆柱: ["圆柱", "柱体"],
+  长方体: ["长方体", "长方块"],
+  球体: ["球"],
+  圆盘: ["圆盘"],
+  托盘: ["托盘", "盘子"],
 };
 export function offline(text, items) {
-  const s = text
-    .trim()
-    .toLowerCase()
+  const s = objectTerms(text.trim())
     .replaceAll("绿色", "青色")
     .replaceAll("绿", "青")
     .replaceAll("长方块", "长方体");
   ensure(
     /放|移|搬|送|装|put|move|place/.test(s) &&
-      !/不要|别|禁止|不许|并且|然后|分别|依次|除了|保留|不能|再把|\bnot\b/.test(
+      !/不要|别|禁止|不许|并且|然后|分别|依次|除了|保留|不能|再把|\b(?:not|never|don['’]t)\b/.test(
         s,
       ),
     "离线模式仅支持单次抓放，例如“把橙色方块放入托盘”",
@@ -32,11 +31,11 @@ export function offline(text, items) {
     (k) => k !== "托盘" && synonyms[k].some((alias) => s.includes(alias)),
   );
   const targetText = s.replace(/灰色?(?=托盘|盘子)/g, "");
-  const colors = [..."橙青蓝红黄黑白粉灰棕"].filter((c) =>
+  const colors = [..."橙青蓝红黄黑白粉灰棕紫"].filter((c) =>
     targetText.includes(c),
   );
   ensure(
-    !/(?:白|粉|蓝|青|红|橙|黄|绿|黑|棕)色?托盘/.test(s),
+    !/(?:白|粉|蓝|青|红|橙|黄|绿|黑|棕|紫)色?托盘/.test(s),
     "场景中仅支持灰色托盘",
   );
   ensure(shapes.length <= 1 && colors.length <= 1, "请只指定一个抓取目标");
