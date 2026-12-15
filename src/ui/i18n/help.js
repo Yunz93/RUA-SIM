@@ -41,6 +41,8 @@ export default {
     "Robots and URDF",
     "bot",
     `
+    <h4>G2 dual-arm control</h4><p>After docking, drag both sticks or use WASD, E/Q and F for left-arm motion, height and grip. Use IJKL, O/U and H for the right arm. Directions follow the robot.</p>
+    <p>Follow the arrows toward the nearest object and lower the gripper when Z is negative. Hold Shift for precision. Grip and check for contact on both pads before lifting. Space pauses and Esc restores the previous workbench. The controls use a copy of the initial layout.</p>
     <h4>Jog the robot</h4><p>Use the Robot tab to move the wheels, torso, head and arms. Starting a jog resets your run. Exiting returns the robot home. Both arms share the same torso and base. The head camera follows its joints.</p>
     <h4>Import URDF</h4><p>Select Robot and Import URDF. Include external STL or OBJ files. Jog the joints, then select Configure motion group and choose an end link and gripper. Joint positions seed inverse kinematics. Virtual pads can substitute for fingers. Z points up. The tool keeps its orientation and the gripper closes along X.</p>
     <h4>G2 and export</h4><p>The model uses ${g2Source.visual_meshes} simplified DAE meshes from AgibotTech / GenieSim. The source includes the originals. The MuJoCo XML includes the initial layout and collision meshes. Use the start keyframe to reset. Task controllers are separate.</p>

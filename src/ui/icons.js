@@ -1,4 +1,8 @@
 import {
+  Gamepad2,
+  ArrowUp,
+  ArrowDown,
+  Grab,
   Languages,
   LayoutDashboard,
   Boxes,
@@ -65,6 +69,10 @@ import {
 } from "lucide";
 
 export const icons = {
+  gamepad: Gamepad2,
+  raise: ArrowUp,
+  lower: ArrowDown,
+  grip: Grab,
   translate: Languages,
   dash: LayoutDashboard,
   box: Box,

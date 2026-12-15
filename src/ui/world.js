@@ -705,6 +705,15 @@ export function world(el, dispatch) {
       dirty = true;
       return mobile?.collisions(on);
     },
+    controlView() {
+      view = 0;
+      controls.enabled = true;
+      controls.target.set(0, 0.2, -1.05);
+      camera.position.set(0, 10, -3.3);
+      camera.zoom = 1.95;
+      controls.update();
+      resize();
+    },
     wholePose(q) {
       mobile.pose(q);
       dirty = true;

@@ -44,6 +44,19 @@ In offline mode, to swap the two cubes, leave the tray empty and enter `Swap the
 | Keep a layout | Choose **Save project** before switching scenes. Use **Open project** to restore the JSON file. |
 | Get help | Select **?** in the toolbar or an open dialog |
 
+## Control both G2 arms
+
+Select **Dual-arm control** in the G2 workcell. Once the base docks, drag both sticks at once on a touchscreen or use the two sets of keys below. You can also combine the mouse and keyboard.
+
+| Arm | Forward / left / back / right | Raise / lower | Grip or release |
+| --- | --- | --- | --- |
+| Left | W / A / S / D | E / Q | F |
+| Right | I / J / K / L | O / U | H |
+
+Directions are relative to the robot. The arrows below each stick point toward the nearest object. A negative Z offset means lower the gripper. Hold **Shift** or select **Precision** to slow down. Align the gripper, lower it to the center of the object, close it and check for contact on both pads before lifting.
+
+Press **Space** to pause or resume. Switching away pauses the simulation. **Reset** restarts manual control and **Esc** returns to the previous workbench. Manual control uses a copy of the initial layout and needs no model connection.
+
 ## Inspect a grasp
 
 | [Transfer](docs/media/transfer.png) | [Head camera](docs/media/camera.png) | [Collision geometry](docs/media/collision.png) |

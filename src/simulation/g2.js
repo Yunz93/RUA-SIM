@@ -418,7 +418,7 @@ export function wholeDynamics(group, friction) {
 
   const neutralPose = [...startQ, ...init];
   function drive(data, t, gap, q) {
-    const cmd = group.manual ? group.manual() : command(t, q, gap),
+    const cmd = group.manual ? group.manual(t) : command(t, q, gap),
       u = data.ctrl,
       bias = data.qfrc_bias;
     if (cmd.length !== ordered.length)
@@ -523,8 +523,8 @@ export function wholeDynamics(group, friction) {
       ({ command, armIndices, program } = bodyProgram(active, other));
     },
     feedback,
-    index(n) {
-      return tips[active.side].map((id) => baseIndex(n) + id);
+    index(n, side = active.side) {
+      return tips[side].map((id) => baseIndex(n) + id);
     },
     checkPairs(pairs, n, t, baseId, floorId, q) {
       const base = baseIndex(baseId);

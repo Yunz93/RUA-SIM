@@ -1,3 +1,5 @@
+import { createTeleop } from "./simulation/teleop.js";
+import { mountTeleop } from "./ui/teleop.js";
 import { SimulationClock } from "./runtime/clock.ts";
 import { sampleMotion } from "./runtime/telemetry.ts";
 import { tr, message, locale, setLocale, bindShell } from "./ui/i18n/index.js";
@@ -614,7 +616,8 @@ function bodyPanel() {
     (jog
       ? btn("endJog", tr("退出试动并复位"), "outline danger") +
         '<div id="sliders"></div>'
-      : btn("jog", tr("整机试动 · 底盘与关节"), "outline") +
+      : teleopButton() +
+        btn("jog", tr("整机试动 · 底盘与关节"), "outline") +
         '<p class="minor">' +
         tr("试动会重置本轮") +
         "</p>" +
@@ -658,6 +661,116 @@ function bodyPanel() {
       $("sliders").append(label, input);
     }
 }
+let teleop = null;
+function teleopButton() {
+  return whole() && !teleop && !jog && !playing && !loop
+    ? btn(
+        "teleop",
+        ic("gamepad", 18) + tr("双臂遥操") + ic("right", 15),
+        "outline teleopStart",
+      )
+    : "";
+}
+function teleopChrome() {
+  const { paused, fault, ui } = teleop;
+  $("play").disabled = !!fault;
+  $("play").innerHTML =
+    ic(paused ? "play" : "pause", 15) + tr(paused ? "继续" : "暂停");
+  $("play").title = tr("暂停或继续遥操（空格）");
+  $("terminate").hidden = false;
+  $("terminate").textContent = tr("退出遥操");
+  $("terminate").title = tr("退出遥操并返回工作台（Esc）");
+  document.querySelector("header [data-action=reset]").title = tr("遥操复位");
+  ui.refresh();
+}
+function pauseTeleop(paused) {
+  if (!teleop || teleop.fault) return;
+  teleop.paused = paused;
+  teleop.ui.clear();
+  solverClock.restart();
+  teleopChrome();
+}
+function startTeleop() {
+  if (!whole() || loop || jog || playing) return;
+  const previous = teleop?.previous || {
+    view,
+    large: document.body.classList.contains("large"),
+  };
+  const layout = objects.map((o) => ({
+    ...o,
+    x: o.x0 ?? o.x,
+    z: o.z0 ?? o.z,
+    y: 0,
+    rotation: null,
+  }));
+  const driver = createTeleop(mj, controller.standard, layout, friction);
+  teleop?.ui.dispose();
+  teleop?.driver.dispose();
+  const state = {
+    driver,
+    layout,
+    previous,
+    paused: false,
+    fault: "",
+    visible: new Set(),
+  };
+  teleop = state;
+  state.ui = mountTeleop($("teleop"), driver, {
+    objects: layout.filter((o) => o.kind !== "tray"),
+    paused: () => state.paused,
+    fault: () => state.fault,
+    pause: () => pauseTeleop(true),
+  });
+  document.body.classList.add("remote");
+  for (const id of ["rail", "left", "right", "console"]) $(id).inert = true;
+  expandView(true);
+  w.move(false);
+  w.trace([], false);
+  view = 0;
+  w.controlView();
+  states();
+  teleopChrome();
+  solverClock.restart();
+  stepTeleop(0);
+}
+function exitTeleop() {
+  const { previous, driver, ui } = teleop;
+  ui.dispose();
+  driver.dispose();
+  teleop = null;
+  document.body.classList.remove("remote");
+  for (const id of ["rail", "left", "right", "console"]) $(id).inert = false;
+  $("play").disabled = false;
+  renderShell();
+  expandView(previous.large);
+  view = previous.view;
+  w.fit(view);
+  w.move(tool === "move");
+  w.wholePose(reading?.whole?.body || parkedPose());
+  sync();
+  trace();
+  states();
+  chrome();
+  solverClock.restart();
+}
+function stepTeleop(seconds) {
+  const state = teleop;
+  if (state.paused) return;
+  try {
+    const result = state.driver.advance(Math.min(0.05, seconds));
+    w.wholePose(result.whole.body);
+    w.sync(state.layout, null, state.visible);
+    state.fault = result.fault;
+  } catch (e) {
+    state.fault = e.message;
+  }
+  if (state.fault) {
+    state.paused = true;
+    state.ui.clear();
+    teleopChrome();
+  } else state.ui.refresh();
+}
+
 function startJog() {
   reset();
   const controls = controller.station.jog(executor);
@@ -959,6 +1072,7 @@ function panel() {
           ic("brain", 17) + tr("输入指令") + ic("right", 15),
           "command",
         )) +
+    teleopButton() +
     '</div><div class="pad progress"><div class="between"><h3>' +
     tr("执行进度") +
     "</h3>" +
@@ -1074,6 +1188,7 @@ function shouldPlan() {
   );
 }
 function chrome() {
+  if (teleop) return teleopChrome();
   $("play").innerHTML =
     ic(playing ? "pause" : "play", 15) +
     (playing
@@ -1099,6 +1214,7 @@ function chrome() {
         : t
           ? tr("仿真暂停")
           : tr("仿真就绪");
+  $("terminate").textContent = tr("终止");
   $("terminate").hidden = !loop;
   document.querySelector("[data-action=step]").hidden =
     connection.mode !== "local" || !!loop || !!session?.swap;
@@ -3060,6 +3176,7 @@ function switchLanguage(value) {
   meterState = null;
   meter();
   chrome();
+  teleop?.ui.render();
   if (jog) $("status").textContent = tr("整机试动");
   if (session?.wait) updateVisionWait(performance.now());
   // Retain expanded requests, scroll and the original wire data.
@@ -3080,6 +3197,25 @@ $("logFilter").onchange = (event) => {
   event.target.blur();
 };
 function dispatch(a, v) {
+  if (teleop) {
+    if (a === "play") return pauseTeleop(!teleop.paused);
+    if (a === "reset") return startTeleop();
+    if (a === "terminate") return exitTeleop();
+    if (a === "contextLost") pauseTeleop(true);
+    if (
+      ![
+        "camera",
+        "grid",
+        "collision",
+        "fit",
+        "zoomIn",
+        "zoomOut",
+        "contextLost",
+        "contextRestored",
+      ].includes(a)
+    )
+      return;
+  }
   if (a === "contextLost") {
     playing = false;
     note("三维视口上下文已丢失，正在尝试恢复");
@@ -3089,8 +3225,15 @@ function dispatch(a, v) {
   if (a === "contextRestored") {
     w.rebuild(objects);
     w.buildRobot(type, activeRobot());
-    sync();
-    trace();
+    if (teleop) {
+      w.collisions(collisionView);
+      const result = teleop.driver.advance(0);
+      w.wholePose(result.whole.body);
+      w.sync(teleop.layout, null, teleop.visible);
+    } else {
+      sync();
+      trace();
+    }
     note("三维视口已恢复");
     return;
   }
@@ -3216,6 +3359,9 @@ function dispatch(a, v) {
         ".xml",
       );
       break;
+    case "teleop":
+      startTeleop();
+      break;
     case "jog":
       startJog();
       break;
@@ -3306,12 +3452,14 @@ function dispatch(a, v) {
       break;
     case "fit":
       view = 0;
-      w.fit();
+      if (teleop) w.controlView();
+      else w.fit();
       states();
       break;
     case "camera":
       view = n;
-      w.fit(n);
+      if (teleop && !n) w.controlView();
+      else w.fit(n);
       states();
       if (whole() && right === 2) panel();
       break;
@@ -4050,6 +4198,14 @@ window.addEventListener("beforeunload", (e) => {
   }
 });
 document.addEventListener("keydown", (e) => {
+  if (teleop) {
+    if (e.target.matches("input,select,textarea")) return;
+    if (e.key === "Escape" || e.code === "Space") {
+      e.preventDefault();
+      if (!e.repeat) dispatch(e.key === "Escape" ? "terminate" : "play");
+    }
+    return;
+  }
   if (
     $("helpPage").open ||
     $("inspector").open ||
@@ -4145,6 +4301,7 @@ function updateVisionWait(now) {
   if ($("status").textContent !== label) $("status").textContent = label;
 }
 async function simulate(dt, current) {
+  if (teleop) return stepTeleop(dt);
   if (jog) return jogStep(dt);
   if (!playing) return;
   const owner = sim,

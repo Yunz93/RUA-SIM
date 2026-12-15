@@ -227,6 +227,12 @@ export function createPlant(
     };
   }
   const objectStart = model.ngeom - free.length;
+  const hands = group?.onGrip
+    ? ["l", "r"].map((side) => ({
+        fingers: whole.index(objectStart, side),
+        contacts: new Uint8Array(free.length),
+      }))
+    : null;
   let [jaw0, jaw1] = whole
     ? whole.index(objectStart)
     : [objectStart - 2, objectStart - 1];
@@ -252,11 +258,20 @@ export function createPlant(
     const ncon = contactPairs.length / 2;
     let pads = 0;
     if (monitor) masks.fill(0);
+    if (hands) for (const hand of hands) hand.contacts.fill(0);
     for (let n = 0; n < ncon; n++) {
       const a = contactPairs[2 * n],
         b = contactPairs[2 * n + 1];
       if (a === jaw0 || b === jaw0) pads |= 1;
       if (a === jaw1 || b === jaw1) pads |= 2;
+      if (hands && (a >= objectStart || b >= objectStart)) {
+        const object = Math.max(a, b) - objectStart;
+        const tip = Math.min(a, b);
+        for (const { fingers, contacts } of hands) {
+          if (tip === fingers[0]) contacts[object] |= 1;
+          if (tip === fingers[1]) contacts[object] |= 2;
+        }
+      }
       if (monitor) {
         const i = (a >= objectStart ? a : b) - objectStart;
         if (i >= 0) {
@@ -265,6 +280,22 @@ export function createPlant(
         }
       }
     }
+    hands?.forEach(({ fingers, contacts }, i) => {
+      const gap = mj.mj_geomDistance(
+        model,
+        data,
+        fingers[0],
+        fingers[1],
+        1,
+        null,
+      );
+      group.onGrip(
+        i,
+        gap,
+        contacts.includes(3) ? 2 : contacts.some(Boolean) ? 1 : 0,
+        data.qpos,
+      );
+    });
     if (whole) {
       const problem = whole.checkPairs(
         contactPairs,
