@@ -2,9 +2,9 @@
 
 **English** · [简体中文](README.zh-CN.md)
 
-[**Download RUA SIM**](https://github.com/Yunz93/RUA-SIM/releases/latest) · [Watch the demo](docs/media/pick-and-place.mp4) · [Connect a model](#connect-a-model-optional)
+[**Download RUA SIM**](https://github.com/Yunz93/RUA-SIM/releases/latest) · [Dual-arm teleoperation](#g2-dual-arm-teleoperation) · [Watch the demo](docs/media/pick-and-place.mp4) · [Connect a model](#connect-a-model-optional)
 
-Give a simulated robot one instruction, then watch it work from the head camera or a free camera. Try a pick-and-place task or swap two blocks offline with the built-in AgiBot G2. Connect a model to let it choose the next action from camera images, gripper contact and motion feedback.
+Use the on-screen joysticks or keyboard to control both arms of the AgiBot G2 at once. You can also give the robot an instruction to pick up a cube or swap two objects. Both modes work offline. Connect a model to let it choose each move using camera images, gripper contact and motion feedback.
 
 [![G2 picks up a blue cube and places it in the tray](docs/media/preview.gif)](docs/media/pick-and-place.mp4)
 
@@ -25,6 +25,25 @@ Open [Releases](https://github.com/Yunz93/RUA-SIM/releases/latest) and choose a 
 
 The workbench opens in Simplified Chinese by default. Choose **English** from the language menu in the top toolbar or under **Settings → Language**. The app remembers your choice on this device. You can switch languages during a task without changing your instruction or restarting the simulation.
 
+## G2 dual-arm teleoperation
+
+In the **G2 workcell**, open **Task** or **Robot** and select **Dual-arm control** while the robot is idle. Wait for the base to dock. Each arm has its own joystick and gripper. Use two fingers on a touchscreen, press keys for both arms at once, or combine the mouse and keyboard. No model or API key is required.
+
+![G2 lifting two cubes at once, with separate joysticks and contact indicators for each arm](docs/media/teleop-en.png)
+
+| Arm | Forward / left / back / right | Up / down | Grip / release |
+| --- | --- | --- | --- |
+| Left | W / A / S / D | E / Q | F |
+| Right | I / J / K / L | O / U | H |
+
+**Try lifting both cubes together**
+
+1. Drag the joysticks to align each gripper with a cube. Directions are relative to the robot. In the screenshot, its left arm holds the orange cube and its right arm holds the blue one. Follow the arrows below each joystick until both horizontal offsets are close to zero. Hold **Shift** or turn on **Precision** for smaller adjustments.
+2. A negative Z offset means the gripper is above the cube’s center. Hold **Q** and **U** to lower both grippers. Release each key as its Z offset approaches zero.
+3. Press **F** and **H** to close the grippers. Once both panels show **Both pads in contact**, hold **E** and **O** to lift. Lower the cubes onto the table and press **F** or **H** again to release each one independently.
+
+**Space** pauses or resumes control. Switching away pauses the simulation. **Reset** restarts teleoperation from a copy of the initial layout. Select **Exit controls** or press **Esc** to restore the previous workbench.
+
 ## Run your first task
 
 1. Open **G2 workcell** and select **Run** to put the orange cube in the tray.
@@ -43,19 +62,6 @@ In offline mode, to swap the two cubes, leave the tray empty and enter `Swap the
 | Move an object | Select the move tool and drag the object, or edit its coordinates in **Properties** |
 | Keep a layout | Choose **Save project** before switching scenes. Use **Open project** to restore the JSON file. |
 | Get help | Select **?** in the toolbar or an open dialog |
-
-## Control both G2 arms
-
-Select **Dual-arm control** in the G2 workcell. Once the base docks, drag both sticks at once on a touchscreen or use the two sets of keys below. You can also combine the mouse and keyboard.
-
-| Arm | Forward / left / back / right | Raise / lower | Grip or release |
-| --- | --- | --- | --- |
-| Left | W / A / S / D | E / Q | F |
-| Right | I / J / K / L | O / U | H |
-
-Directions are relative to the robot. The arrows below each stick point toward the nearest object. A negative Z offset means lower the gripper. Hold **Shift** or select **Precision** to slow down. Align the gripper, lower it to the center of the object, close it and check for contact on both pads before lifting.
-
-Press **Space** to pause or resume. Switching away pauses the simulation. **Reset** restarts manual control and **Esc** returns to the previous workbench. Manual control uses a copy of the initial layout and needs no model connection.
 
 ## Inspect a grasp
 
