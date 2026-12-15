@@ -11,6 +11,7 @@ export default {
     <p>Connect a model and select Enter instruction. Try “Look down and count the blocks” or “Move the orange cube 6 cm along the negative X axis”. The model chooses each step from fresh observations. G2 can turn its head, dock, change posture and switch arms after parking the active arm.</p>
     <h4>Offline pick and place</h4>
     <p>Type “Put the blue cube in the gray tray” and press Enter. You can also select the object and tray chips. Use #IDs to distinguish similar objects. Preview checks the local path before starting.</p>
+    <p>Join up to four steps with “then”. You can also enter “Lift the blue cube 8 cm, hold for 2 seconds, then put it back”.</p>
     <h4>Swap two objects</h4>
     <p>Start with an empty tray in the G2 workcell. Enter “Swap the two objects”. A and B mark the original positions. P and Q mark temporary positions on the tray. The arms take turns. The simulator verifies both positions after the robot returns home.</p>
     <h4>Shortcuts</h4><dl><dt>Submit</dt><dd><kbd>Enter</kbd></dd><dt>New line</dt><dd><kbd>Shift</kbd> + <kbd>Enter</kbd></dd><dt>Pause or resume</dt><dd><kbd>Space</kbd></dd><dt>Close a dialog or stop a task</dt><dd><kbd>Esc</kbd></dd></dl>`,
@@ -47,8 +48,8 @@ export default {
     <p>Rotate the left wrist with Z/C and the right wrist with N/M.</p>
     <h4>Record and replay</h4>
     <p>After docking, select Record for up to 60 seconds of simulation time. Enable Head camera first to include 10 frames per second. Stop recording and select Physics to simulate the inputs again or Trajectory to review measured poses. Reset interrupts a recording.</p>
-    <p>Export demo saves a labeled JSON file at 20, 50 or 100 Hz. Only the latest recording is kept. Export it before recording again or closing the page.</p>
-    <h4>Import URDF</h4><p>Select Robot and Import URDF. Include external STL or OBJ files. Jog the joints, then select Configure motion group and choose an end link and gripper. Joint positions seed inverse kinematics. Virtual pads can substitute for fingers. Z points up. The tool keeps its orientation and the gripper closes along X.</p>
+    <p>Completed recordings are saved on this device. In the Demo library, select a recording to replay or check several to export an archive. Import individual or archived JSON files. Export demo saves a labeled recording at 20, 50 or 100 Hz.</p>
+    <h4>Import URDF</h4><p>Select Robot and Import URDF. Include external STL or OBJ files. Jog the joints, then select Configure motion group and choose an end link and gripper. Joint positions seed inverse kinematics. Virtual pads can substitute for fingers. Parallel prismatic fingers along the tool X axis can use mimic. Select the end link before the fingers.</p>
     <h4>G2 and export</h4><p>The model uses ${g2Source.visual_meshes} simplified DAE meshes from AgibotTech / GenieSim. The source includes the originals. The MuJoCo XML includes the initial layout and collision meshes. Use the start keyframe to reset. Task controllers are separate.</p>
     <p>The simulation uses URDF colliders, adjusted inertia and simulated tire and servo parameters. The gripper uses mimic ratios. The model does not solve ${g2Source.loops} closed kinematic loops. Self-collision checks cover selected links. Verify motions independently before using hardware.</p>`,
   ],

@@ -37,7 +37,7 @@ Open the loopback address printed by the server. The default port is 8787. The s
 | System 1 · [MotionExecutor](src/simulation/executor.js) | Bind a robot group, compile waypoints and IK, manage docking, parking, handoff and return | A bounded trajectory or a rejection before any motion |
 | System 0 · [Plant](src/simulation/plant.js) and [servo](src/simulation/servo.js) | Validate setpoints, step MuJoCo every 2 ms and sample contacts every 10 ms | Measurements, accumulated contact time and latched controller faults |
 
-System 1 accepts one segment at a time. The planner can set `allow_slowdown: true` on `move_tcp`, `retry` or `set_gripper` to extend individual segments that exceed a speed limit. The next observation reports changes in `last_path.timings`. An unreachable pose still requires a new decision. A controller fault stops execution.
+System 1 accepts one segment at a time. The planner can set `allow_slowdown: true` on `move_tcp`, `retry` or `set_gripper` to extend individual segments that exceed a speed limit. The next observation reports changes in `last_path.timings`. On G2, `avoid_obstacles: true` also allows a lower intermediate arc if it passes inverse kinematics and collision checks with the original endpoints. A controller fault stops execution.
 
 The [offline demo](src/simulation/offline-motion.js) owns the fixed pick sequence. [Local scoring](src/simulation/scoring.js) can audit the final scene independently. Keep both out of visual observations. The [policy adapters](src/planning/policies.js) provide protocol previews only. Run `node tests/unit/layers-test.mjs` to exercise the three layers without a browser or an API key.
 
@@ -67,6 +67,8 @@ Run `npm run build:desktop`, set `CHROMIUM` and supply `EL_API_KEY` through the 
 ```sh
 npm run test:flash:live -- scan pick
 ```
+
+Run `npm run test:flash:live -- --reliability` to repeat fixed pick, shifted-layout, hold, occlusion and blocked-destination cases. The default is two runs per case. Set `EL_RUNS=1` for a shorter run or `EL_RUNS=3` for a larger sample. The output includes `summary.json` with planned cases, upstream status codes and the physical success rate for scored cases. An authentication failure stops scheduling new cases.
 
 | Cases | Mode | Evidence |
 | --- | --- | --- |

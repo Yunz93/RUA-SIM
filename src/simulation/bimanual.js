@@ -42,6 +42,19 @@ export function* repair(intent, detail) {
   const path = both ? intent[side] : intent;
   if (!path?.points) return;
   const i = detail.point_index;
+  if (detail.failed_tcp_xyz_m) {
+    // Keep the same endpoints and preflight each lower arc before execution.
+    const arc = path.points[i]?.arc_m;
+    if (!(arc > 0) || detail.path_fraction === 1) return;
+    for (const arc_m of [arc / 2, 0]) {
+      const points = path.points.map((p, j) => (j === i ? { ...p, arc_m } : p));
+      yield both
+        ? { ...intent, [side]: { ...path, points } }
+        : { ...intent, points };
+    }
+    return;
+  }
+  if (!detail.collision) return;
   // Use a vertical detour for fixtures. If both hands converge in the
   // shared workspace, the second attempt shifts one arm in time instead.
   const armPair =

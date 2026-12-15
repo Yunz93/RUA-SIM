@@ -108,8 +108,7 @@ export class MotionExecutor {
     try {
       return this.#submit(intent, references);
     } catch (error) {
-      if (intent.avoid_obstacles !== true || !error.detail?.collision)
-        throw error;
+      if (intent.avoid_obstacles !== true || !error.detail) throw error;
       for (const candidate of repair(intent, error.detail)) {
         try {
           const result = this.#submit(candidate, references);
@@ -199,8 +198,14 @@ export class MotionExecutor {
           home ? { pan_deg: 0, tilt_deg: 0 } : intent,
           time,
         );
-        if (!gaze)
-          throw new PathError("相机不支持该角度，请检查 look_limits_deg", time);
+        if (!gaze) {
+          const error = new PathError(
+            "相机不支持该角度，请检查 look_limits_deg",
+            time,
+          );
+          error.detail = { look_limits_deg: this.capabilities.look_limits_deg };
+          throw error;
+        }
         rig.gazeAt = gaze.at;
         points = [{ duration_s: gaze.duration }];
       } else if (docking) points = [{ duration_s: 0.5 }];
@@ -336,6 +341,9 @@ export class MotionExecutor {
   }
   homeError() {
     return this.#controller.homeError(this.reading, this.group);
+  }
+  objectState(id) {
+    return this.#plant?.body(id);
   }
   checkpoint() {
     if (!this.active || this.time + dt / 2 < this.plan.until)

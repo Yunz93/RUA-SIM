@@ -2826,6 +2826,48 @@ footer .local.remote {
   color: white;
   flex: 1;
 }
+.episodeControls .demoLibrary div {
+  width: min(380px, 90vw);
+}
+.demoLibrary p,
+.demoLibrary ul {
+  width: 100%;
+  margin: 0;
+}
+.demoLibrary ul {
+  padding: 0;
+  max-height: 35vh;
+  overflow: auto;
+  list-style: none;
+}
+.demoLibrary li {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+.demoLibrary li button {
+  flex: 1;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.demoLibrary button[aria-pressed="true"] {
+  color: var(--accent);
+}
+.demoImport {
+  position: relative;
+  padding: 5px;
+}
+.demoImport:focus-within {
+  outline: 2px solid var(--accent);
+}
+.demoImport input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  width: 100%;
+  cursor: pointer;
+}
 @media (max-width: 1260px) {
   .teleopBar {
     top: 60px;

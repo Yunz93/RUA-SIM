@@ -50,7 +50,9 @@ Rotate the left wrist with **Z / C** and the right wrist with **N / M**. To prac
 
 1. After docking, select **Record**. Enable **Head camera** first to include 640 × 480 JPEGs at 10 Hz. Recording stops at 60 seconds of simulation time. Pauses do not count.
 2. Select **Stop recording**. Choose **Physics** to run the inputs through MuJoCo again or **Trajectory** to view the recorded poses. Select **Replay** and choose 0.5×, 1× or 2× speed. Live arm controls are disabled during replay.
-3. Open **Export demo**, enter an optional task label and select 20, 50 or 100 Hz. Download `episode.json` before recording again or closing the app. Resetting or leaving during recording marks the demo as interrupted.
+3. Completed demos are saved to this device. Open the **Demo library** to find recordings by label, duration and status. Select one to replay or check several to export an archive. The library can import individual JSON recordings and archives.
+
+Open **Export demo** to edit a task label or download `episode.json` at 20, 50 or 100 Hz. Resetting or leaving during recording marks the demo as interrupted.
 
 The [offline converter](tools/field/convert_episode.py) writes HDF5 with timestamps, actions, measurements and optional camera frames. Install `h5py` in your Python environment and run `python tools/field/convert_episode.py episode.json`. See the [data format](tools/field/episode.md) for units and frame alignment.
 
@@ -61,6 +63,8 @@ The [offline converter](tools/field/convert_episode.py) writes HDF5 with timesta
 3. Follow **Progress** on the right. A successful run leaves the cube in the tray and returns the robot to its starting pose.
 
 In offline mode, to swap the two cubes, leave the tray empty and enter `Swap the two objects` in the default G2 scene. The arms use the tray to pass the cubes between them. The workbench checks both final positions after the robot returns home.
+
+Join up to four offline steps with `then`. Try `Put the orange cube in the tray, then put the blue cube in the tray` or `Lift the blue cube 8 cm, hold for 2 seconds, then put it back`. The simulator checks each grasp and placement, then verifies the final positions after returning home.
 
 ![G2 workbench with the scene tree, task controls and run log](docs/media/workbench-en.png)
 
@@ -82,7 +86,7 @@ In offline mode, to swap the two cubes, leave the tray empty and enter `Swap the
 - Open **Robot** to switch to **Head camera** or **Collisions**. Changing the viewport does not change the camera feed sent to the planner.
 - Try **Physics → Low friction** to see how slipping affects a grasp. Changing the preset resets the run.
 - Check **Run log** and **Physics** below the viewport. The download button exports the run record.
-- To try your own robot, open **Robot → Import URDF**. Select the URDF and any external STL or OBJ files together, then use **Configure motion group** to assign the end link and gripper.
+- To try your own robot, open **Robot → Import URDF**. Select the URDF and any external STL or OBJ files together, then use **Configure motion group** to assign the end link and gripper. Parallel prismatic fingers along the tool X axis can use `mimic`. Select the end link before the fingers and check the multiplier, offset and opening.
 
 ## Connect a model (optional)
 

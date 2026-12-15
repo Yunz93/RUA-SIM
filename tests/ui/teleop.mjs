@@ -160,6 +160,37 @@ try {
   await p.click("[data-action=teleop]");
   await p.click("#terminate");
   assert.equal(await p.locator(".stick").count(), 0);
+  await p.reload();
+  await p.click("[data-action=teleop]");
+  await advance(1600);
+  await p.click(".demoLibrary summary");
+  const saved = p.locator(".demoLibrary li");
+  await saved.nth(1).waitFor();
+  assert.equal(await saved.count(), 2);
+  await saved.filter({ hasText: "Lift" }).getByRole("button").click();
+  await p.waitForSelector(".demoLibrary button[aria-pressed=true]");
+  await p.click(".replay");
+  await advance(200);
+  assert.ok(await p.isDisabled(".handPad .grip"));
+  await p.click(".replay");
+  await p.click(".demoLibrary summary");
+  await saved.nth(1).waitFor();
+  for (const box of await saved.getByRole("checkbox").all()) await box.check();
+  const [bulk] = await Promise.all([
+    p.waitForEvent("download").catch(async (error) => {
+      throw Error(await p.locator(".demoLibrary p").textContent(), {
+        cause: error,
+      });
+    }),
+    p.click(".demoBatch"),
+  ]);
+  const archive = await bulk.path();
+  const payload = JSON.parse(readFileSync(archive, "utf8"));
+  assert.equal(payload.schema, "rua.episode-library/1");
+  assert.equal(payload.episodes.length, 2);
+  await p.locator(".demoImport input").setInputFiles(archive);
+  await saved.nth(3).waitFor();
+  assert.equal(await saved.count(), 4);
   assert.deepEqual(errors, []);
   console.log(
     "PASS simultaneous touch sticks, independent grip, keyboard, cancellation, pause, reset, language and exit",

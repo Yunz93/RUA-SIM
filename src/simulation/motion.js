@@ -199,7 +199,18 @@ export function compileMotion(
       start = command(until);
       from = until;
     } catch (e) {
-      if (e instanceof PathError) e.detail = { point_index: i, ...e.detail };
+      if (e instanceof PathError) {
+        e.detail = { point_index: i, ...e.detail };
+        if (e.detail.failed_tcp_xyz_m) {
+          e.detail.segment_start_xyz_m = xyz(start.p);
+          const base =
+            wp.xyz_m ??
+            (!wp.ref || wp.ref === "previous" ? xyz(start.p) : refs[wp.ref]);
+          e.detail.requested_end_xyz_m = base.map(
+            (x, j) => x + (wp.offset_m?.[j] ?? 0),
+          );
+        }
+      }
       throw e;
     }
   }

@@ -10,18 +10,11 @@ const synonyms = {
   圆盘: ["圆盘"],
   托盘: ["托盘", "盘子"],
 };
-export function offline(text, items) {
+function selection(text, items) {
   const s = objectTerms(text.trim())
     .replaceAll("绿色", "青色")
     .replaceAll("绿", "青")
     .replaceAll("长方块", "长方体");
-  ensure(
-    /放|移|搬|送|装|put|move|place/.test(s) &&
-      !/不要|别|禁止|不许|并且|然后|分别|依次|除了|保留|不能|再把|\b(?:not|never|don['’]t)\b/.test(
-        s,
-      ),
-    "离线模式仅支持单次抓放，例如“把橙色方块放入托盘”",
-  );
   const refs = s.match(/#[a-z0-9]+/g)?.map((t) => t.slice(1)) || [];
   ensure(
     refs.every((id) => items.some((o) => o.id === id)),
@@ -39,7 +32,7 @@ export function offline(text, items) {
     "场景中仅支持灰色托盘",
   );
   ensure(shapes.length <= 1 && colors.length <= 1, "请只指定一个抓取目标");
-  function select(role) {
+  return function select(role) {
     let pool = items.filter((o) => o.role === role);
     const byId = pool.filter((o) => refs.includes(o.id));
     ensure(byId.length <= 1, "每次只能指定一个目标和一个托盘");
@@ -65,7 +58,20 @@ export function offline(text, items) {
       "存在多个匹配项，请使用 " + pool.map((o) => "#" + o.id).join(" 或 "),
     );
     return pool[0].id;
-  }
+  };
+}
+
+export const offlineTarget = (text, items) => selection(text, items)("target");
+
+export function offline(text, items) {
+  ensure(
+    /放|移|搬|送|装|put|move|place/i.test(text) &&
+      !/不要|别|禁止|不许|并且|然后|分别|依次|除了|保留|不能|再把|\b(?:not|never|don['’]t)\b/i.test(
+        text,
+      ),
+    "离线抓放指令无效，例如“把橙色方块放入托盘”",
+  );
+  const select = selection(text, items);
   return {
     skill: "pick_place",
     target: select("target"),

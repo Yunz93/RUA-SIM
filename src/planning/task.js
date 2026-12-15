@@ -84,7 +84,7 @@ function guide({ robot, perception }) {
       perception === "truth" &&
         "You may store fixed reference points via landmarks:[{name,xyz_m:[x,y,z]}]. Object ids always refer to current centers; initial_xyz_m gives starting centers for relative offsets.",
       has("move_head") &&
-        "move_head takes absolute pan_deg and tilt_deg (positive tilt looks down); duration is computed automatically.",
+        "move_head takes absolute pan_deg and tilt_deg within robot.look_limits_deg (positive tilt looks down); duration is computed automatically.",
       "Waypoints accept yaw_deg about world Z or rpy_deg:[roll,pitch,yaw] in degrees (ZYX, full arms only), never both. Use robot.orientation_control. Omission holds orientation. Read tcp_rpy_deg.",
       "move_tcp or retry takes arm and points. Each point specifies xyz_m:[x,y,z] or ref (home, current, previous, or a landmark), optional offset_m, arc_m, width_mm, and either duration_s or speed_m_s (or one top-level duration_s/speed_m_s). Positions refer to the gripper center. Merge consecutive waypoints (including gripper open/close) into one points array until new feedback is needed. width_mm persists as the command; gap_mm is the measured pad gap. Verify contacts==2 while carrying. If tcp_xyz_m stays above commanded_xyz_m while pressing down, you may have hit a surface. Stationary points require duration_s. both_pads_ms in recent_motion is cumulative dual-pad contact time (10 ms sampling). Unless strict timing is needed, set allow_slowdown:true at top level so segments exceeding speed limits can be automatically retimed (see last_path.timings). On rejection, inspect rejection.detail and revise. set_gripper takes width_mm and duration_s. wait holds the current command for duration_s of simulation time.",
       robot.arms.length > 1 &&
@@ -99,6 +99,7 @@ function guide({ robot, perception }) {
           (has("set_posture")
             ? " While base=home, use set_posture or specify posture on the first arm motion."
             : ""),
+      "An unreachable path has not moved the arm. In rejection.detail, compare the failed sample with the requested endpoint. Use a different approach or lower an excessive arc without changing an exact requested object destination. Do not resubmit the rejected path unchanged.",
       "finish must include answer or reason reporting observed results or completion evidence, then automatically releases and returns home. Attach checks:[{object,xyz_m:[x,y,z],tolerance_m}] before moving when target placements should be verified locally after returning home. Observation-only tasks may finish directly. Use ask_user if human adjustment is required, or stop if impossible (with reason).",
     ]
       .filter(Boolean)
@@ -114,7 +115,7 @@ function guide({ robot, perception }) {
     perception === "truth" &&
       "可附 landmarks:[{name,xyz_m:[x,y,z]}] 保存任意固定参考点。物体 id 始终指向最新中心。initial_xyz_m 是初始中心，按原位计算相对位移，勿重复累加。",
     has("move_head") &&
-      "move_head 用绝对 pan_deg、tilt_deg，正倾角向下，时长自动计算。",
+      "move_head 用 robot.look_limits_deg 范围内的绝对 pan_deg、tilt_deg，正倾角向下，时长自动计算。",
     "按 orientation_control 选择姿态。路径点可选 yaw_deg（世界 Z 偏航）或 rpy_deg:[滚转,俯仰,偏航]（度，ZYX，仅 full），二选一，省略保持。实测 tcp_rpy_deg。",
     "move_tcp 或 retry 指定 arm 和 points 数组。每个点用 xyz_m:[x,y,z] 或 ref，附可选 offset_m:[dx,dy,dz]、arc_m、width_mm，逐点指定 duration_s 或 speed_m_s 二选一。也可只在动作顶层给统一均速或均分的总时长。ref 可用 home、current、previous(默认上一点)、自定义地标。位置指夹爪中心。将连续运动合并到一个 points，开闭夹爪也可作为独立路径点，直到需要新反馈再分轮。width_mm 是开度指令并持续生效，gap_mm 是实测指垫最小间距，可能小于指令值。闭合前确认夹持位置与物体高度重合。contacts 为接触指垫数，搬运中注意核实双指接触。若已下压但 tcp_xyz_m 高于 commanded_xyz_m，可能已接触支撑面，避免反复下压。静止点须用时长。recent_motion 中 both_pads_ms 是该段双指同时接触的累计采样时长，接触传感器采样间隔 10 毫秒。对时长无硬性要求时，建议在 move_tcp、retry、set_gripper 顶层设 allow_slowdown:true，允许本地仅对超速段延长时间，实际调整见 last_path.timings。否则严格按指定时长校验。拒绝后参考 rejection.detail 修改路径。set_gripper 指定 width_mm、duration_s。wait 指定 duration_s，按仿真时间保持当前命令。",
     robot.arms.length > 1 &&
@@ -129,6 +130,7 @@ function guide({ robot, perception }) {
         (has("set_posture")
           ? "底盘在 home 时可用 set_posture 指定 posture 并停靠，或在首次操作臂时指定 posture。"
           : ""),
+    "路径不可达时手臂尚未移动。对照 rejection.detail 的失败采样点和请求终点。可以修改接近路径或降低过高弧线，保留指令要求的物体落点。不要原样重复被拒绝的路径。",
     "finish 必须附 answer 或 reason 报告观测结果或完成证据，随后自动松爪回初始位姿。按指令检查实际位置、时长和接触记录。对落点要求可在运动前附 checks 数组，每项 {object,xyz_m:[x,y,z],tolerance_m}，object 为初始物体中心地标名或真值模式的 id，回位后本地独立核对。仅观察也可直接回答。需人工协助用 ask_user，无法完成用 stop，均附 reason。",
   ]
     .filter(Boolean)

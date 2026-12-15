@@ -182,6 +182,38 @@ for (const cross of [true, false]) {
     s.dispose();
   }
 }
+{
+  const s = scene([]);
+  try {
+    const goal = [0.279, 0.258, 0.146];
+    const intent = {
+      action: "move_tcp",
+      arm: "left_arm",
+      points: [{ xyz_m: goal, arc_m: 0.3, duration_s: 4 }],
+    };
+    assert.throws(
+      () => s.submit(intent),
+      (error) => {
+        assert.match(error.message, /^UNREACHABLE/);
+        assert.ok(
+          error.detail.path_fraction > 0 && error.detail.path_fraction < 1,
+        );
+        assert.deepEqual(error.detail.requested_end_xyz_m, goal);
+        assert.equal(error.detail.last_reachable_tcp_xyz_m.length, 3);
+        return true;
+      },
+    );
+    assert.equal(s.time, 0);
+    run(s, { ...intent, avoid_obstacles: true });
+    assert.ok(s.last.adjusted);
+    assert.deepEqual(s.last.points[0].xyz_m, goal);
+    assert.ok(s.last.points[0].arc_m < 0.3);
+    const { tcp_xyz_m: tcp } = s.feedback().sensors;
+    assert.ok(Math.hypot(...tcp.map((v, i) => v - goal[i])) <= 0.001);
+  } finally {
+    s.dispose();
+  }
+}
 console.log(
-  "PASS dual servo batches, sustained grasp, rotated placement, atomic preflight and obstacle detour",
+  "PASS dual servo batches, sustained grasp, rotated placement, atomic preflight, obstacle detour and arc repair",
 );

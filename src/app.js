@@ -3,6 +3,11 @@ import {
   recordedPlayback,
 } from "./simulation/teleop-recorder.js";
 import { createTeleop } from "./simulation/teleop.js";
+import {
+  episodeArchive,
+  episodeLibrary,
+  readEpisodes,
+} from "./simulation/episode-library.js";
 import { mountTeleop } from "./ui/teleop.js";
 import { SimulationClock } from "./runtime/clock.ts";
 import { sampleMotion } from "./runtime/telemetry.ts";
@@ -14,6 +19,11 @@ import { Mission } from "./planning/mission.js";
 import { MotionExecutor, atHome } from "./simulation/executor.js";
 import { createPlant, traySurface } from "./simulation/plant.js";
 import { wantsExchange, localPair } from "./planning/tasks/exchange.js";
+import {
+  isOfflineSequence,
+  offlineSequence,
+} from "./planning/tasks/sequence.js";
+import { executeSequence } from "./simulation/offline-sequence.js";
 import {
   exchangeState,
   exchanged,
@@ -285,7 +295,10 @@ const canDisturb = (item = target()) =>
   item.kind !== "tray" &&
   !error &&
   (session
-    ? !!loop && !session.returning && !!session.motion?.canDisturb
+    ? !!loop &&
+      !session.sequence &&
+      !session.returning &&
+      !!session.motion?.canDisturb
     : t < 2.9 && !(loop && !t));
 const step = () =>
   session
@@ -666,17 +679,70 @@ function bodyPanel() {
     }
 }
 let teleop = null;
+const episodeStore = episodeLibrary();
 const demos = {
   mode: "physics",
   last: null,
+  id: null,
+  catalog: [],
+  status: "",
   camera: false,
   hz: 100,
   label: "",
   speed: 1,
 };
+let episodeList;
+let episodeSelection = 0;
+function updateEpisodes() {
+  teleop?.ui.refresh();
+}
+function loadEpisodeList() {
+  return (episodeList ??= episodeStore
+    .list()
+    .then((rows) => {
+      demos.catalog = rows.reverse().sort((a, b) => b.time - a.time);
+      demos.status = "";
+    })
+    .catch(() => {
+      episodeList = null;
+      demos.status = "无法打开本地示范库";
+    })
+    .finally(updateEpisodes));
+}
+function selectEpisode(row, episode) {
+  demos.id = row?.id ?? null;
+  demos.last = episode;
+  demos.label = row?.label ?? "";
+  if (episode && !episode.steps[0].obs.body_qpos) demos.mode = "physics";
+  updateEpisodes();
+}
+async function storeEpisodes(episodes, select = false) {
+  const version = episodeSelection;
+  await loadEpisodeList();
+  try {
+    const rows = await episodeStore.add(episodes);
+    demos.catalog = [...rows.reverse(), ...demos.catalog];
+    demos.status = "示范已保存到本机";
+    if (select && version === episodeSelection) {
+      // The label may have been edited while IndexedDB committed the episode.
+      const row = rows[0];
+      row.label = demos.label;
+      demos.id = row.id;
+      if (row.label) await episodeStore.label(row);
+    }
+  } catch {
+    demos.status = "示范保存失败，请先导出 JSON";
+  }
+  updateEpisodes();
+}
 function finishRecording(status = "interrupted") {
-  const episode = teleop?.driver.recording.stop(status);
-  if (episode?.steps.length) demos.last = episode;
+  if (!teleop) return;
+  const episode = teleop.driver.recording.stop(status);
+  if (!episode?.steps.length || teleop.savedEpisode === episode) return;
+  teleop.savedEpisode = episode;
+  episodeSelection++;
+  selectEpisode(null, episode);
+  void storeEpisodes([episode], true);
 }
 function teleopButton() {
   return whole() && !teleop && !jog && !playing && !loop
@@ -709,6 +775,7 @@ function pauseTeleop(paused) {
 function startTeleop(replay = null) {
   finishRecording();
   if (!whole() || loop || jog || playing) return;
+  if (!episodeList) void loadEpisodeList();
   const previous = teleop?.previous || {
     view,
     large: document.body.classList.contains("large"),
@@ -753,7 +820,6 @@ function startTeleop(replay = null) {
     record() {
       if (driver.recording.active) finishRecording("complete");
       else {
-        demos.label = "";
         driver.recording.start(
           demos.camera
             ? (reading) => {
@@ -766,8 +832,59 @@ function startTeleop(replay = null) {
       }
     },
     replay: () => startTeleop(driver.replaying ? null : demos.last),
-    save: () =>
-      download("episode", exportEpisode(demos.last, demos.hz, demos.label)),
+    save: () => download("episode", prepareEpisode(demos.last, demos.label)),
+    async choose(id) {
+      const version = ++episodeSelection;
+      try {
+        const row = demos.catalog.find((row) => row.id === id);
+        const episode = await episodeStore.load(id);
+        if (!row || !episode) throw Error();
+        if (
+          version === episodeSelection &&
+          teleop === state &&
+          !driver.recording.active
+        )
+          selectEpisode(row, episode);
+      } catch {
+        demos.status = "无法读取示范";
+        updateEpisodes();
+      }
+    },
+    async label() {
+      const row = demos.catalog.find((row) => row.id === demos.id);
+      if (!row) return;
+      row.label = demos.label;
+      try {
+        await episodeStore.label(row);
+      } catch {
+        demos.status = "示范标签保存失败";
+      }
+      updateEpisodes();
+    },
+    async import(file) {
+      try {
+        if (file.size > 256 * 1024 * 1024) throw Error();
+        await storeEpisodes(readEpisodes(JSON.parse(await file.text())));
+      } catch {
+        demos.status = "示范文件格式无效";
+        updateEpisodes();
+      }
+    },
+    async batch(ids) {
+      try {
+        const episodes = [];
+        for (const id of ids) {
+          const row = demos.catalog.find((row) => row.id === id);
+          const episode = await episodeStore.load(id);
+          if (!row || !episode) throw Error();
+          episodes.push(prepareEpisode(episode, row.label));
+        }
+        await download("episode-library", episodeArchive(episodes));
+      } catch {
+        demos.status = "无法读取示范";
+        updateEpisodes();
+      }
+    },
   });
   document.body.classList.add("remote");
   for (const id of ["rail", "left", "right", "console"]) $(id).inert = true;
@@ -780,6 +897,11 @@ function startTeleop(replay = null) {
   teleopChrome();
   solverClock.restart();
   stepTeleop(0);
+}
+function prepareEpisode(episode, label) {
+  return episode.meta.rate_hz === 100
+    ? exportEpisode(episode, demos.hz, label)
+    : { ...episode, meta: { ...episode.meta, instruction: label } };
 }
 function exitTeleop() {
   finishRecording();
@@ -2080,7 +2202,7 @@ async function download(name, content, xml = "") {
   const filename = name + (xml || ".json");
   const data = xml
     ? content
-    : JSON.stringify(content, null, name === "episode" ? 0 : 2);
+    : JSON.stringify(content, null, name.startsWith("episode") ? 0 : 2);
   if (window.__TAURI__?.core) {
     try {
       const saved = await window.__TAURI__.core.invoke("save_export", {
@@ -2186,21 +2308,23 @@ function startLoop(instruction) {
   );
 
   loop.remote = connection.mode !== "local";
-  const swap = !loop.remote && wantsExchange(instruction);
-  if (loop.remote || swap) {
+  const sequence = !loop.remote && isOfflineSequence(instruction);
+  const swap = !loop.remote && !sequence && wantsExchange(instruction);
+  if (loop.remote || swap || sequence) {
     session = {
       swap: swap ? {} : null,
+      sequence,
       steps: [],
-      visual: visual(),
-      ...(loop.remote
-        ? {
-            task: new Mission(instruction, visual()),
+      visual: loop.remote && visual(),
+      ...(swap
+        ? { rig: controller.rig(true) }
+        : {
+            task: new Mission(instruction, loop.remote && visual()),
             motion: new MotionExecutor(controller, (options) =>
               createPlant(mj, { ...options, objects, friction }),
             ),
             initial: liveObservation(objects, true),
-          }
-        : { rig: controller.rig(true) }),
+          }),
       finished: false,
       rejection: null,
     };
@@ -2421,6 +2545,8 @@ function completeTask(homeChecked = false) {
 function rejectMotion(reason, proposal, detail, system = 1) {
   session.rejection = { reason, proposal, detail, system };
   event("plan_rejected", session.rejection);
+  if (session.sequence)
+    return endLoop(`离线步骤 ${session.sequenceStep} · ${reason}`);
   log(reason + (loop.remote ? " · 交回模型调整" : " · 重新选择路径"), "WARN");
   loop.observe("blocked");
 }
@@ -2630,7 +2756,7 @@ function actOnMotion(result) {
   });
   if (runner.last?.adjusted) {
     event("path_adjusted", { proposal: runner.last });
-    log(tr("预检发现干涉，已调整路径并复检"), "SYS");
+    log(tr("预检后已调整并复检路径"), "SYS");
   }
   if (plan.timings?.length) {
     event("retimed", { timings: plan.timings });
@@ -2649,6 +2775,35 @@ async function decideNext(stage, signal, previousFailure) {
   const traceCloud = cloudLogger("第 " + round + " 轮");
   if (loop.remote) return taskTurn(stage, signal, traceCloud, previousFailure);
   const items = liveObservation(objects);
+  if (session?.sequence) {
+    if (!session.program) {
+      const steps = offlineSequence(instruction, items);
+      issued = {
+        instruction,
+        planner: "local",
+        goal: { skill: "sequence", steps },
+      };
+      event("goal", { goal: issued.goal });
+      session.program = executeSequence(
+        steps,
+        session.motion,
+        () => liveObservation(objects, true),
+        (kind, detail) => {
+          session.sequenceStep = detail.step;
+          targetId = detail.object;
+          event(kind, detail);
+          if (kind === "offline_step_start")
+            log(
+              tr("离线步骤 {0}/{1}", detail.step, steps.length) +
+                " · #" +
+                detail.object,
+              "SYS",
+            );
+        },
+      );
+    }
+    return session.program.next().value;
+  }
   if (session?.swap) return exchangeTurn(items);
   if (stage === "goal") {
     log("第 " + round + " 轮 · 解析抓放指令", "SYS");
@@ -2726,7 +2881,7 @@ function applyDecision(result) {
     run.notice = (reason || "请调整目标位置") + " · 调整后点击继续";
     return reportRecovery(run.notice);
   }
-  if (run.remote) return actOnMotion(result);
+  if (run.remote || session?.sequence) return actOnMotion(result);
   if (session?.swap) return actOnExchange(result);
   switch (action) {
     case "goal":
@@ -3018,9 +3173,19 @@ function language() {
     ask.textContent = tr("正在规划…");
     try {
       const snapshot = objects.map((o) => ({ ...o, x: o.x0, z: o.z0 }));
+      const draft = input.value.trim();
+      if (isOfflineSequence(draft)) {
+        const steps = offlineSequence(draft, observation(snapshot));
+        notice.className = "success";
+        notice.textContent = tr(
+          "识别到 {0} 个离线步骤，点击开始闭环执行。",
+          steps.length,
+        );
+        return;
+      }
       const result = await requestGoal(
         connection,
-        input.value.trim(),
+        draft,
         observation(snapshot),
         ac.signal,
         cloudLogger("预览"),
@@ -3108,6 +3273,9 @@ const eventLayers = {
   decision: 2,
   completed: 2,
   position_checks: 2,
+  offline_step_start: 2,
+  offline_step_end: 2,
+  offline_hold: 0,
   landmarks: 2,
   plan_rejected: 1,
   accepted: 1,

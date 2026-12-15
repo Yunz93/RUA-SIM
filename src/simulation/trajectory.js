@@ -18,6 +18,7 @@ export function compilePath(
   let worst = null;
   const knots = [];
   let seed = prevQ || group.initial;
+  let lastReachable;
   for (let i = 0; i <= n; i++) {
     const time = from + i * dt,
       { p, rot } = motion(time);
@@ -32,9 +33,13 @@ export function compilePath(
       e.detail = {
         arm: group.id,
         failed_tcp_xyz_m: xyz(p).map((v) => +v.toFixed(6)),
+        last_reachable_tcp_xyz_m:
+          lastReachable && xyz(lastReachable).map((v) => +v.toFixed(6)),
+        path_fraction: +(i / n).toFixed(4),
       };
       throw e;
     }
+    lastReachable = p;
     if (group.active) {
       validateJoints(group, q, time);
       const excess = i && speedViolation(group.active, seed, q, dt, firstFault);

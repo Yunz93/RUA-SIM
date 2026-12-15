@@ -148,10 +148,14 @@ function serialArm(group, friction) {
       '<position joint="' + name + '" kp="4200" kv="41" forcerange="-35 35"/>';
   }
   bodies += "</body>".repeat(group.chain.length + 1);
-  return { bodies, actuators };
+  const equality = group.coupledJaws
+    ? '<joint joint1="right" joint2="left" polycoef="0 1 0 0 0" solref=".006 1"/>'
+    : "";
+  return { bodies, actuators, equality };
 }
 function makeXML(objects, bases, friction, group, whole) {
   let actuators = "";
+  let equality = "";
   let bodies = staticBox(0, -0.065, 0, 4.3, 0.13, 2.78);
   if (whole)
     bodies += '<geom type="plane" pos="0 -.86 0" zaxis="0 1 0" size="3 3 .1"/>';
@@ -163,6 +167,7 @@ function makeXML(objects, bases, friction, group, whole) {
     const arm = whole || serialArm(group, friction);
     bodies += arm.bodies;
     actuators = arm.actuators;
+    equality = arm.equality ?? "";
   } else
     // Each jaw is independently servoed. There is no attachment to the grasped body.
     for (let i = 0; i < 2; i++) {
@@ -180,7 +185,7 @@ function makeXML(objects, bases, friction, group, whole) {
     .filter((o) => o.kind !== "tray")
     .map(freeObject)
     .join("");
-  return `<mujoco><compiler angle="radian" balanceinertia="true"/><option timestep="${dt}" gravity="0 -9.81 0" cone="elliptic" impratio="10" integrator="implicitfast"/><default><geom solref=".005 1" solimp=".95 .99 .001" condim="4" friction=".65 .002 .0001"/></default><asset>${whole?.assets || ""}</asset><worldbody>${bodies}</worldbody><actuator>${actuators}</actuator></mujoco>`;
+  return `<mujoco><compiler angle="radian" balanceinertia="true"/><option timestep="${dt}" gravity="0 -9.81 0" cone="elliptic" impratio="10" integrator="implicitfast"/><default><geom solref=".005 1" solimp=".95 .99 .001" condim="4" friction=".65 .002 .0001"/></default><asset>${whole?.assets || ""}</asset><worldbody>${bodies}</worldbody><actuator>${actuators}</actuator>${equality ? `<equality>${equality}</equality>` : ""}</mujoco>`;
 }
 // Standalone Y-up MJCF with the initial station layout, before any perturbations.
 export function stationXML(objects, group, friction) {
@@ -222,7 +227,10 @@ export function createPlant(
     active = group;
   const masks = new Uint8Array(free.length);
   function body(object) {
-    const i = free.indexOf(object);
+    const i =
+      typeof object === "string"
+        ? free.findIndex((o) => o.id === object)
+        : free.indexOf(object);
     if (i < 0) return null;
     const pos = offset + 7 * i,
       v = model.nv - 6 * free.length + 6 * i,

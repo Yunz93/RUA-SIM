@@ -189,10 +189,10 @@ export async function parseURDF(xml, files, root) {
       type = attr(e, "type");
     need(!joints.some((j) => j.name === name), "关节重名：" + name);
     need(
-      ["revolute", "prismatic", "fixed", "continuous"].includes(type) &&
-        !one(e, "mimic"),
-      "暂不支持该关节类型或 mimic 联动：" + name,
+      ["revolute", "prismatic", "fixed", "continuous"].includes(type),
+      "暂不支持该关节类型：" + name,
     );
+    const mimic = one(e, "mimic");
     const parent = attr(one(e, "parent"), "link"),
       child = attr(one(e, "child"), "link");
     need(
@@ -218,8 +218,14 @@ export async function parseURDF(xml, files, root) {
       max = Math.PI;
     if (type === "revolute" || type === "prismatic") {
       const limit = one(e, "limit");
-      min = numbers(attr(limit, "lower"), 1)[0];
-      max = numbers(attr(limit, "upper"), 1)[0];
+      min =
+        mimic && attr(limit, "lower") == null
+          ? -Infinity
+          : numbers(attr(limit, "lower"), 1)[0];
+      max =
+        mimic && attr(limit, "upper") == null
+          ? Infinity
+          : numbers(attr(limit, "upper"), 1)[0];
       need(min <= max, "关节上下限颠倒：" + name);
     }
     function set(value) {
@@ -253,10 +259,83 @@ export async function parseURDF(xml, files, root) {
       initial,
       value: initial,
       set,
+      ...(mimic && {
+        mimic: need(attr(mimic, "joint"), "mimic 缺少驱动关节：" + name),
+        ratio: numbers(attr(mimic, "multiplier") ?? "1", 1)[0],
+        mimicOffset: numbers(attr(mimic, "offset") ?? "0", 1)[0],
+      }),
     });
   }
   need(links.size === parents.size + 1, "模型需要且仅能有一个根连杆");
+  configureMimics(joints);
   return { name, links, joints, root: root.children[0].name };
+}
+
+function configureMimics(joints) {
+  const named = new Map(joints.map((j) => [j.name, j]));
+  const visiting = new Set();
+  function bind(j) {
+    if (!j.mimic) return { joint: j, ratio: 1, offset: 0 };
+    if (j.driver) return j.driver;
+    need(!visiting.has(j), "mimic 联动存在循环：" + j.name);
+    visiting.add(j);
+    const parent = named.get(j.mimic);
+    need(
+      parent &&
+        j.type !== "fixed" &&
+        parent.type !== "fixed" &&
+        (j.type === "prismatic") === (parent.type === "prismatic"),
+      "mimic 驱动关节不存在或类型不匹配：" + j.name,
+    );
+    const upstream = bind(parent);
+    const ratio = upstream.ratio * j.ratio;
+    const offset = upstream.offset * j.ratio + j.mimicOffset;
+    need(
+      Number.isFinite(ratio) && Number.isFinite(offset),
+      "mimic 参数无效：" + j.name,
+    );
+    visiting.delete(j);
+    return (j.driver = { joint: upstream.joint, ratio, offset });
+  }
+
+  const groups = new Map();
+  for (const follower of joints.filter((j) => j.mimic)) {
+    const { joint, ratio, offset } = bind(follower);
+    if (ratio) {
+      const [a, b] = [
+        (follower.min - offset) / ratio,
+        (follower.max - offset) / ratio,
+      ];
+      joint.min = Math.max(joint.min, Math.min(a, b));
+      joint.max = Math.min(joint.max, Math.max(a, b));
+      joint.velocity = Math.min(
+        joint.velocity,
+        follower.velocity / Math.abs(ratio),
+      );
+      need(joint.min <= joint.max, "mimic 关节行程无交集：" + follower.name);
+    } else
+      need(
+        follower.min <= offset && offset <= follower.max,
+        "mimic 偏移超出关节行程：" + follower.name,
+      );
+    const group = groups.get(joint) ?? [];
+    group.push(follower);
+    groups.set(joint, group);
+  }
+  for (const [joint, followers] of groups) {
+    const set = joint.set;
+    joint.set = (value) => {
+      joint.value = value;
+      set(value);
+      for (const j of followers) {
+        j.value = j.driver.ratio * value + j.driver.offset;
+        j.set(j.value);
+      }
+    };
+    joint.initial = T.MathUtils.clamp(joint.initial, joint.min, joint.max);
+    joint.set(joint.initial);
+    for (const j of followers) j.initial = j.value;
+  }
 }
 function dispose(root) {
   root.traverse((o) => {

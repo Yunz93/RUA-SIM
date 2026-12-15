@@ -49,11 +49,21 @@ window.addEventListener("load", async () => {
         document.querySelectorAll(".handReadout span:first-child"),
         (el) => Number(el.textContent.match(/\d+/)?.[0]),
       );
+    document.querySelector(".record").click();
     for (const code of ["KeyQ", "KeyU"]) send("keydown", code);
     await waitFor(
       () => heights().length === 2 && heights().every((h) => h < 170),
     );
     for (const code of ["KeyQ", "KeyU"]) send("keyup", code);
+    document.querySelector(".record").click();
+    document.querySelector(".demoLibrary summary").click();
+    await waitFor(() => document.querySelector(".demoLibrary li button"));
+    document.querySelector(".demoLibrary li button").click();
+    await waitFor(() =>
+      document.querySelector('.demoLibrary li button[aria-pressed="true"]'),
+    );
+    document.querySelector(".replay").click();
+    await waitFor(() => document.querySelector(".handPad .grip:disabled"));
     document.getElementById("terminate").click();
     if (document.querySelector(".handPad")) throw Error("Teleop exit failed");
     const rate = document.getElementById("speed");
@@ -63,7 +73,7 @@ window.addEventListener("load", async () => {
     while ((await check()) !== "任务完成") await sleep();
     ok = batches > 0 && batches === native;
     report =
-      "dual-arm controls OK, completed " +
+      "dual-arm controls and demo library OK, completed " +
       batches +
       " batches, " +
       native +

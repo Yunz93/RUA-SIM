@@ -96,6 +96,9 @@ async function selectRobot(name, opening) {
             '<link name="cross_rail">',
             '<link name="cross_rail"><inertial><origin xyz=".01 0 0" rpy="0 0 .5"/><mass value=".15"/><inertia ixx=".001" iyy=".0012" izz=".0015" ixy="0" ixz="0" iyz="0"/></inertial><collision><origin xyz="0 0 .6"/><geometry><box size=".02 .04 .02"/></geometry></collision>',
           )
+          .replace(/(<joint name="right_jaw"[^>]*>)/, (tag) =>
+            name === "EL-Reach" ? tag + '<mimic joint="left_jaw"/>' : tag,
+          )
           .replace('name="' + name + '"', 'name="' + name + '-test"'),
       ),
     });
@@ -178,6 +181,7 @@ try {
   const project = await download("save");
   assert.equal(project.value.robot.config.tip, "tool");
   assert.equal(project.value.robot.config.jaws.length, 2);
+  assert.match(project.value.robot.xml, /mimic joint="left_jaw"/);
   await selectRobot("EL-XYZ");
   const xyz = await run();
   assert.equal(xyz.state, "completed");

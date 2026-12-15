@@ -58,6 +58,16 @@ export function evaluateChecks(checks, initial, current, visual) {
   });
 }
 
+export function settledAt(body, goal) {
+  return (
+    !!body &&
+    Math.hypot(body.x - goal[0], -body.z - goal[1]) <= 0.012 &&
+    Math.abs(body.y - goal[2]) < 0.004 &&
+    body.speed < 0.01 &&
+    body.angularSpeed < 0.15
+  );
+}
+
 // Offline benchmarks have target identities, phase windows and placement rules.
 // The solver reports physical measurements only.
 export function placementMonitor(target, destination, continuous) {
@@ -78,11 +88,7 @@ export function placementMonitor(target, destination, continuous) {
   };
   reset();
   const still = (b) => b.speed < 0.01 && b.angularSpeed < 0.15;
-  const settled = (b, goal) =>
-    !!b &&
-    Math.hypot(b.x - goal[0], -b.z - goal[1]) <= 0.012 &&
-    Math.abs(b.y - goal[2]) < 0.004 &&
-    still(b);
+  const settled = settledAt;
   return {
     settled,
     reset,

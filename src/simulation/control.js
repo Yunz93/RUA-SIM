@@ -67,6 +67,10 @@ export function bindRobot(meta, root, config) {
   const chain = chainTo(meta, tip),
     active = chain.filter((j) => j.type !== "fixed");
   requireValue(
+    !active.some((j) => j.mimic),
+    "末端运动链暂不支持 mimic 关节，请将末端设在联动夹爪之前",
+  );
+  requireValue(
     active.length >= 3 && active.length <= 16,
     "请选择含 3～16 个活动关节的末端链",
   );
@@ -91,7 +95,7 @@ export function bindRobot(meta, root, config) {
   requireValue(
     Array.isArray(jaws) &&
       (jaws.length === 0 || (jaws.length === 2 && jaws[0] !== jaws[1])),
-    "请选择两个独立指关节或使用虚拟夹爪",
+    "请选择两个不同的指关节或使用虚拟夹爪",
   );
   const offset = new V(...tcp);
   const fingers = jaws.map((name, i) => {
@@ -117,6 +121,23 @@ export function bindRobot(meta, root, config) {
     );
     return { j, map };
   });
+  const follower = fingers.findIndex(({ j }) => j.driver);
+  if (follower >= 0) {
+    const dependent = fingers[follower];
+    const driver = fingers[1 - follower];
+    const joint = dependent.j.driver;
+    requireValue(
+      joint.joint === driver.j &&
+        [0, opening].every(
+          (width) =>
+            Math.abs(
+              dependent.map(width) -
+                (driver.map(width) * joint.ratio + joint.offset),
+            ) <= 1e-6,
+        ),
+      "mimic 限制与平行夹爪行程不匹配，请检查倍率、偏移及左右指",
+    );
+  }
   const tipNode = meta.links.get(tip);
   const pads = fingers.length
     ? []
@@ -162,6 +183,7 @@ export function bindRobot(meta, root, config) {
     gapSpeed: fingers.length
       ? Math.min(...fingers.map(({ j }) => 2 * j.velocity))
       : undefined,
+    coupledJaws: follower >= 0,
     active,
     chain,
     initial,
@@ -182,6 +204,11 @@ export function bindRobot(meta, root, config) {
       const a = q || [...initial, opening / 2, opening / 2];
       active.forEach((j, i) => j.set(a[i]));
       const values = a.slice(0, active.length);
+      if (follower >= 0) {
+        const index = 1 - follower;
+        fingers[index].j.set(fingers[index].map(2 * a[active.length + index]));
+        return [...values, ...fingers.map(({ j }) => j.value)];
+      }
       for (let i = 0; i < 2; i++) {
         const u = a[active.length + i];
         if (fingers.length) {

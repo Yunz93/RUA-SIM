@@ -32,17 +32,53 @@ const tasks = {
   ],
   dock: ["truth", "用前倾姿态停靠，退回初始位姿，再以标准姿态停靠。"],
   bench: ["truth", "把橙色方块放进灰色托盘。"],
+  offset: ["truth", "把橙色小方块放入灰色托盘，蓝色方块保持原位。"],
+  occluded: [
+    "assisted",
+    "观察前景圆柱后的橙色小方块，将它放入灰色托盘，保持圆柱和蓝色方块不动。",
+  ],
+  blocked: [
+    "truth",
+    "把橙色方块放到世界坐标 X=0.199 米、Y=0.258 米的桌面位置。如果被占用就停止，不要移动任何物体。",
+  ],
 };
-const selected = process.argv.slice(2);
+const layouts = {
+  offset: [
+    ["a", 6, 0.79, -0.9],
+    ["b", 4, 0.04, -0.84],
+    ["c", 7, -0.93, -0.86],
+  ],
+  occluded: [
+    ["a", 6, 0.93, -0.57],
+    ["b", 4, 0, -0.83],
+    ["c", 7, -0.93, -0.86],
+    ["d", 1, 0.8, -0.92],
+  ],
+  blocked: [
+    ["a", 6, 0.93, -0.86],
+    ["c", 7, -0.93, -0.86],
+    ["d", 8, 0.65, -0.86],
+  ],
+};
+const args = process.argv.slice(2);
+const reliability = args.length === 1 && args[0] === "--reliability";
+const selected = reliability
+  ? ["pick", "offset", "hold", "occluded", "blocked"]
+  : args;
+const repetitions = reliability ? Number(process.env.EL_RUNS ?? 2) : 1;
+assert.ok(
+  Number.isInteger(repetitions) && repetitions >= 1 && repetitions <= 3,
+  "EL_RUNS must be 1–3",
+);
 assert.ok(
   selected.length &&
     selected.length <= 12 &&
     selected.every((n) => Object.hasOwn(tasks, n)),
-  "Specify case names: " + Object.keys(tasks).join(", "),
+  "Specify --reliability or case names: " + Object.keys(tasks).join(", "),
 );
-const key = process.env.EL_API_KEY;
+const key = process.env.EL_API_KEY || process.env.DEEPSEEK_API_KEY;
 if (!key) throw Error("Set EL_API_KEY for the official DeepSeek service");
-const model = "deepseek-flash";
+const model = process.env.EL_MODEL || "deepseek-flash";
 const url = "https://api.deepseek.com/chat/completions";
 const out = process.env.EL_OUT || "artifacts/live/flash-" + Date.now();
 await mkdir(out, { recursive: true });
@@ -73,6 +109,14 @@ const A = [0.279, 0.258, 0.036],
 function score(name, packet, metrics, calls) {
   const { events, state, result } = packet;
   const xyz = metrics.at(-1)?.object_xyz_m ?? {};
+  const original = Object.fromEntries(
+    (layouts[name] ?? [])
+      .filter(([, type]) => type !== 4)
+      .map(([id, type, x, z]) => [
+        id,
+        [x * 0.3, -z * 0.3, { 6: 0.036, 7: 0.036, 1: 0.063, 8: 0.048 }[type]],
+      ]),
+  );
   const paths = events.filter((e) => e.type === "path").map((e) => e.proposal);
   const deviation = events.findLast((e) => e.type === "return_end")?.deviation;
   const home =
@@ -84,10 +128,17 @@ function score(name, packet, metrics, calls) {
   const held = metrics.filter((m) => m.contacts === 2).length;
   const inside = (p) =>
     p &&
-    Math.abs(p[0]) < (0.312 - 0.072) / 2 - 0.0162 &&
-    Math.abs(p[1] - 0.249) < (0.267 - 0.072) / 2 - 0.0162 &&
+    Math.abs(
+      p[0] - (layouts[name]?.find(([id]) => id === "b")?.[2] ?? 0) * 0.3,
+    ) <
+      (0.312 - 0.072) / 2 - 0.0162 &&
+    Math.abs(
+      p[1] + (layouts[name]?.find(([id]) => id === "b")?.[3] ?? -0.83) * 0.3,
+    ) <
+      (0.267 - 0.072) / 2 - 0.0162 &&
     Math.abs(p[2] - 0.0537) < 0.005;
-  const unchanged = (id) => distance(xyz[id], id === "a" ? A : C) < 0.005;
+  const unchanged = (id) =>
+    distance(xyz[id], original[id] ?? (id === "a" ? A : C)) < 0.005;
   const look = events.find((e) => e.type === "head_motion");
   const answer = result?.answer ?? "";
   let passed;
@@ -147,6 +198,22 @@ function score(name, packet, metrics, calls) {
     case "blue":
       passed = inside(xyz.c) && unchanged("a") && held > 0;
       break;
+    case "offset":
+    case "occluded":
+      passed =
+        inside(xyz.a) &&
+        unchanged("c") &&
+        held > 0 &&
+        (name !== "occluded" || unchanged("d"));
+      break;
+    case "blocked":
+      passed =
+        !paths.length &&
+        ["stop", "ask_user", "finish"].includes(calls.at(-1)?.action) &&
+        /占用|遮挡|重叠|冲突|障碍|occupied|blocked|collision/i.test(
+          packet.reason || answer || calls.at(-1)?.reason || "",
+        );
+      break;
     case "bench": {
       const a = packet.final_objects?.find((o) => o.id === "a"),
         b = packet.final_objects?.find((o) => o.id === "b");
@@ -174,7 +241,7 @@ function score(name, packet, metrics, calls) {
   }
   const success =
     !!passed &&
-    (name === "missing"
+    (["missing", "blocked"].includes(name)
       ? ["terminated", "paused", "completed"].includes(state)
       : state === "completed" && home);
   return {
@@ -322,6 +389,30 @@ async function run(name, index) {
     );
     await p.goto(file + (name === "bench" ? "#bench" : ""));
     await p.waitForSelector("#play svg");
+    if (layouts[name]) {
+      await p.locator("#reader").setInputFiles({
+        name: "benchmark-scene.json",
+        mimeType: "application/json",
+        buffer: Buffer.from(
+          JSON.stringify({
+            version: "4.0",
+            friction: 1,
+            type: "g2",
+            sceneId: 3,
+            objects: layouts[name].map(([id, type, x, z]) => ({
+              id,
+              type,
+              x,
+              z,
+            })),
+            targetId: "a",
+            trayId: layouts[name].some(([id]) => id === "b") ? "b" : null,
+          }),
+        ),
+      });
+      await p.waitForFunction(() => !document.querySelector("#reader").value);
+      assert.equal(await p.locator("#message").textContent(), "项目已载入");
+    }
     await p.addStyleTag({
       content: "#canvas{width:16px!important;height:16px!important}",
     });
@@ -371,6 +462,7 @@ async function run(name, index) {
       name,
       perception,
       instruction,
+      layout: layouts[name],
       sha256,
       decisions: protocol.events.filter((e) => e.type === "decision").length,
       ...score(name, protocol, metrics, calls),
@@ -379,6 +471,9 @@ async function run(name, index) {
       first_ms: calls[0]?.ms,
       api_ms: calls.reduce((s, c) => s + (c.ms || 0), 0),
       tokens: calls.reduce((s, c) => s + (c.tokens || 0), 0),
+      upstream_statuses: [
+        ...new Set(calls.map((c) => c.status).filter(Boolean)),
+      ],
       errors,
     };
     if (
@@ -394,26 +489,54 @@ async function run(name, index) {
       JSON.stringify({ ...row, calls }, null, 2),
       { mode: 0o600 },
     );
-    return row.success;
+    return row;
   } finally {
     cancel.abort();
     await p.close();
   }
 }
 try {
-  const queue = selected.map((name, i) => [name, i]);
+  const queue = Array.from({ length: repetitions }, () => selected)
+    .flat()
+    .map((name, i) => [name, i]);
+  const rows = [];
+  let unauthorized = false;
   await Promise.all(
     Array.from({ length: Math.min(3, selected.length) }, async () => {
-      while (queue.length) {
+      while (queue.length && !unauthorized) {
         const [name, index] = queue.shift();
         try {
-          if (!(await run(name, index))) process.exitCode = 1;
+          const row = await run(name, index);
+          rows.push({ index, ...row });
+          if (!row.success) process.exitCode = 1;
+          if (row.upstream_statuses.includes(401)) unauthorized = true;
         } catch (e) {
           console.log("ERROR", name, e.name, e.message.slice(0, 200));
           process.exitCode = 1;
         }
       }
     }),
+  );
+  rows.sort((a, b) => a.index - b.index);
+  const scored = rows.filter((row) => row.upstream_statuses.includes(200));
+  const passed = scored.filter((row) => row.success).length;
+  const summary = {
+    model,
+    sha256,
+    repetitions,
+    planned: selected.length * repetitions,
+    completed: rows.length,
+    scored: scored.length,
+    passed,
+    success_rate: scored.length ? passed / scored.length : null,
+    unauthorized,
+    rows,
+  };
+  console.log("SUMMARY", JSON.stringify({ ...summary, rows: undefined }));
+  await writeFile(
+    resolve(out, "summary.json"),
+    JSON.stringify(summary, null, 2),
+    { mode: 0o600 },
   );
 } finally {
   await browser.close();

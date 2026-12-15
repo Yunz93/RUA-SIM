@@ -1,6 +1,6 @@
 {
   "name": "rua-sim",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "license": "Apache-2.0",
   "description": "Robot pick-and-place simulation with MuJoCo, Three.js and Tauri",
   "scripts": {
@@ -11,7 +11,7 @@
     "test": "npm run test:workbench && npm run test:loop && npm run test:exchange",
     "test:workbench": "node tests/unit/physics-test.mjs && node tests/unit/protocol-test.mjs && node tests/unit/compatibility-test.mjs && node tests/unit/policy-test.mjs && node tests/unit/g2-test.mjs && node tests/ui/workbench.mjs && node tests/ui/e2e.mjs && node tests/ui/g2.mjs && node tests/unit/improvements-test.mjs",
     "test:exchange": "node tests/unit/exchange-test.mjs && node tests/ui/exchange.mjs vision",
-    "test:loop": "node tests/unit/layers-test.mjs && node tests/unit/loop-test.mjs && node tests/unit/motion-test.mjs && node tests/ui/loop.mjs && node tests/ui/tasks.mjs",
+    "test:loop": "node tests/unit/layers-test.mjs && node tests/unit/loop-test.mjs && node tests/unit/motion-test.mjs && node tests/ui/loop.mjs && node tests/ui/tasks.mjs && node tests/ui/offline-sequence.mjs",
     "test:vision:native": "node tests/ui/vision.mjs --native",
     "test:vision": "node tests/ui/vision.mjs",
     "test:flash:live": "node tests/live/flash-benchmark.mjs",

@@ -110,8 +110,22 @@ export default {
   "已加载 EL-7 七轴单臂": "Loaded EL-7 7-axis arm",
   "已加载 EL-Duo 双臂机器人": "Loaded EL-Duo dual-arm robot",
   "例如 https://api.deepseek.com": "e.g. https://api.deepseek.com",
-  "离线模式仅支持单次抓放，例如“把橙色方块放入托盘”":
-    "Offline mode supports one pick and place at a time. Try “Put the orange cube in the tray”.",
+  "离线抓放指令无效，例如“把橙色方块放入托盘”":
+    "Invalid offline pick-and-place command. Try “Put the orange cube in the tray”.",
+  "离线步骤 {0}": "Offline step {0}",
+  "离线序列需要 1～4 个明确步骤":
+    "An offline sequence needs one to four explicit steps.",
+  "悬停指令需指定抬升高度、秒数并放回原位":
+    "Specify how high to lift, how many seconds to hold and that the object should return to its original position.",
+  "悬停范围为抬升 2～15 厘米、保持 0.5～10 秒":
+    "Lift 2–15 cm and hold for 0.5–10 seconds.",
+  物体超出夹爪开度: "The object exceeds the gripper opening.",
+  物体放不进指定托盘: "The object does not fit the selected tray.",
+  托盘内没有足够的空位: "There is not enough room in the tray.",
+  未能稳定抬起指定物体: "The selected object could not be lifted securely.",
+  悬停期间未保持夹持或高度: "Grip or height was lost during the hold.",
+  物体未在指定位置稳定落放:
+    "The object did not settle at the requested position.",
   指令引用了场景外的物体: "This object ID is not in the scene.",
   场景中仅支持灰色托盘: "Only gray trays are available.",
   请只指定一个抓取目标: "Choose one object to pick.",
@@ -318,8 +332,12 @@ export default {
   "关节映射不匹配，请重新选择末端":
     "Joint mapping mismatch. Select the end link again.",
   关节限位或初始值无效: "Invalid joint limits or starting position",
-  请选择两个独立指关节或使用虚拟夹爪:
+  请选择两个不同的指关节或使用虚拟夹爪:
     "Select two distinct finger joints or use a virtual gripper.",
+  "末端运动链暂不支持 mimic 关节，请将末端设在联动夹爪之前":
+    "Select an end link before the linked fingers. Mimic joints in the arm chain are unsupported.",
+  "mimic 限制与平行夹爪行程不匹配，请检查倍率、偏移及左右指":
+    "The mimic relation does not match the parallel gripper travel. Check the multiplier, offset and finger order.",
   指关节必须是末端直接连接的移动关节:
     "Finger joints must be prismatic joints attached directly to the end link.",
   "平行夹爪必须沿末端 X 轴移动":
@@ -331,19 +349,20 @@ export default {
   "初始位不可达，请检查基座、关节初值与末端姿态（需与世界坐标系同向）":
     "Home pose unreachable. Check the base and starting joint positions. Align the end link with the world axes.",
   缺少执行组: "Missing motion group",
-  "已复制到剪贴板": "Copied to clipboard",
-  "复制失败": "Copy failed",
-  "日志已清空": "Logs cleared",
-  "实验记录已清空": "Run history cleared",
-  "已撤销上一步布局修改": "Undid layout change",
-  "已重做布局修改": "Redid layout change",
+  已复制到剪贴板: "Copied to clipboard",
+  复制失败: "Copy failed",
+  日志已清空: "Logs cleared",
+  实验记录已清空: "Run history cleared",
+  已撤销上一步布局修改: "Undid layout change",
+  已重做布局修改: "Redid layout change",
   "摩擦系数范围 0.01～2.00": "Friction must be 0.01–2.00.",
   "三维视口上下文已丢失，正在尝试恢复":
     "3D viewport context lost. Attempting recovery.",
-  "三维视口已恢复": "3D viewport restored",
-  "物体已删除，可按 Ctrl/Cmd+Z 撤销": "Object deleted. Press Ctrl/Cmd+Z to undo.",
+  三维视口已恢复: "3D viewport restored",
+  "物体已删除，可按 Ctrl/Cmd+Z 撤销":
+    "Object deleted. Press Ctrl/Cmd+Z to undo.",
   "当前环境不支持加密保存密钥，请仅本次使用":
     "Encrypted key storage is unavailable here. Use for this session only.",
   "正在运行云端任务，确定离开？": "A cloud task is running. Leave anyway?",
-  "文件过大": "File too large",
+  文件过大: "File too large",
 };
