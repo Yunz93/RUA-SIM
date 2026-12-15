@@ -1,5 +1,7 @@
 // System 1. Compile one bounded intent at a time. Only accepted plans own
 // the plant. Neither the planner nor rendering supplies per-tick commands.
+import { rpy } from "./orientation.js";
+import { combinePlans, repair } from "./bimanual.js";
 import { returnPath } from "./motion.js";
 import { PathError, dt } from "./servo.js";
 
@@ -19,6 +21,7 @@ export class MotionExecutor {
   #contactStart = 0;
   reading = null;
   parked = false;
+  parkedArms = [true, true];
   posture = "standard";
   recent = [];
   arm = 0;
@@ -47,8 +50,9 @@ export class MotionExecutor {
       this.docked &&
       this.time >= this.dockEnd &&
       !this.reading?.fingerContacts &&
+      !this.reading?.arms?.some((a) => a.contacts) &&
       (!this.active ||
-        ["move_tcp", "set_gripper", "wait", "retry"].includes(
+        ["move_tcp", "move_dual", "set_gripper", "wait", "retry"].includes(
           this.#segment.action,
         ))
     );
@@ -66,6 +70,20 @@ export class MotionExecutor {
       command: this.plan?.command(this.time),
       rig: this.rig,
     });
+    if (robot.can_bimanual && this.reading) {
+      const body = this.reading.whole.body;
+      sensors.arms = Object.fromEntries(
+        this.groups.map((g, i) => [
+          g.id,
+          {
+            ...this.reading.arms[i],
+            tcp_xyz_m: g.measure(body),
+            tcp_rpy_deg: rpy(g.measuredRotation(body)),
+            parked: this.parkedArms[i],
+          },
+        ]),
+      );
+    }
     if (robot.can_dock) {
       sensors.base = this.docked ? "dock" : "home";
       // The IK target is expressed for the docked torso, never at the parked base.
@@ -87,6 +105,24 @@ export class MotionExecutor {
     };
   }
   submit(intent, references = {}) {
+    try {
+      return this.#submit(intent, references);
+    } catch (error) {
+      if (intent.avoid_obstacles !== true || !error.detail?.collision)
+        throw error;
+      for (const candidate of repair(intent, error.detail)) {
+        try {
+          const result = this.#submit(candidate, references);
+          this.last.adjusted = true;
+          return result;
+        } catch (retry) {
+          if (!(retry instanceof PathError)) throw retry;
+        }
+      }
+      throw error;
+    }
+  }
+  #submit(intent, references) {
     const { action } = intent;
     const time = this.time;
     if (!this.#open) throw Error("执行器已释放");
@@ -115,27 +151,39 @@ export class MotionExecutor {
       throw new PathError("底盘已经在初始位姿", time);
     }
     const rig = { ...this.rig };
+    const dual = this.capabilities.can_bimanual;
+    const both = action === "move_dual";
+    const previous = this.docked ? this.plan.command(time) : null;
+    const holds = previous?.arms;
+    let sibling;
     let next,
       groups = this.groups,
       posture = this.posture,
       arm = this.arm;
     if (park || (home && !scan)) {
       if (!this.docked) throw new PathError("当前已在初始位姿", time);
-      next = returnPath(
-        this.group,
-        time,
-        this.plan.command(time),
-        home ? rig : null,
-      );
+      if (dual) {
+        if (park && intent.arm && intent.arm !== "both")
+          arm = groups.findIndex((g) => g.id === intent.arm);
+        if (arm < 0) throw new PathError("Invalid arm", time);
+        next = returnPath(groups[arm], time, holds[arm]);
+        if (home || intent.arm === "both")
+          sibling = returnPath(groups[1 - arm], time, holds[1 - arm]);
+        if (home) {
+          rig.withdraw = Math.max(next.until, sibling.until);
+          rig.reverseSeconds = Math.max(1.4, groups[arm].minDock);
+          next.until = rig.withdraw + rig.reverseSeconds + 0.6;
+        }
+      } else next = returnPath(this.group, time, previous, home ? rig : null);
     } else {
       if (docking && this.docked)
         throw new PathError("已停靠，如需改姿态请先 move_base 到 home", time);
       const holding = action === "wait" || scan;
-      const selected = intent.arm ?? this.group.id;
+      const selected = both ? groups[0].id : (intent.arm ?? this.group.id);
       const switching = this.#plant && selected !== this.group.id;
       if (switching && !this.capabilities.can_switch_arm)
         throw new PathError("当前构型运行中仅能控制已选手臂", time);
-      if (this.docked && switching && !this.parked)
+      if (!dual && this.docked && switching && !this.parked)
         throw new PathError("切换机械臂前请先 park_arm", time);
       if (
         this.docked &&
@@ -159,24 +207,29 @@ export class MotionExecutor {
       else if (action === "wait") points = [{ duration_s: intent.duration_s }];
       else if (action === "set_gripper")
         points = [{ width_mm: intent.width_mm, duration_s: intent.duration_s }];
+      else if (both) points = intent.left_arm?.points;
       else if (action === "move_tcp" || action === "retry")
         points = intent.points;
       else throw new PathError("需要运动动作", time);
       const idle = this.capabilities.can_dock && !this.docked && holding;
-      const bound = this.docked && !switching;
+      const index = groups.findIndex((g) => g.id === selected);
+      const bound = this.docked && (dual || !switching);
+      const binding = bound ? { group: groups[index], posture } : null;
       const compiled = this.#controller.compile(
         {
           action: scan ? "move_head" : action,
           arm: selected,
           posture,
           dock_s: intent.dock_s,
-          allow_slowdown: intent.allow_slowdown,
+          allow_slowdown:
+            (both ? intent.left_arm?.allow_slowdown : undefined) ??
+            intent.allow_slowdown,
           points,
         },
-        bound ? this.binding : null,
+        binding,
         {
           time,
-          previous: bound ? this.plan.command(time) : undefined,
+          previous: bound ? (holds?.[index] ?? previous) : undefined,
           docked: idle || this.docked,
           references,
         },
@@ -184,6 +237,21 @@ export class MotionExecutor {
       next = compiled.next;
       groups = compiled.candidates;
       arm = next.arm;
+      if (both) {
+        sibling = this.#controller.compile(
+          {
+            action,
+            arm: groups[1].id,
+            posture,
+            dock_s: intent.dock_s,
+            allow_slowdown:
+              intent.right_arm?.allow_slowdown ?? intent.allow_slowdown,
+            points: intent.right_arm?.points,
+          },
+          bound ? { group: groups[1], posture } : null,
+          { time, previous: holds?.[1], docked: this.docked, references },
+        ).next;
+      }
       if (this.capabilities.can_dock && !this.docked) {
         rig.atHome = idle;
         rig.dockStart = time;
@@ -192,12 +260,24 @@ export class MotionExecutor {
     }
     // Commit after the entire path, including every waypoint, has compiled.
     const first = !this.#plant;
-    if (first) {
-      this.#plant = this.#open({
+    if (dual) next = combinePlans(groups, arm, next, sibling, holds);
+    const drive = this.#controller.drive(next.group, rig, next.dockSeconds);
+    if (dual) drive.dual = groups;
+    const plant =
+      this.#plant ??
+      this.#open({
         home: next.group.home,
-        group: this.#controller.drive(next.group, rig, next.dockSeconds),
+        group: drive,
         bases: groups.map((g) => g.base),
       });
+    try {
+      if (dual && action !== "wait") plant.preflight?.(next, drive, time);
+    } catch (e) {
+      if (first) plant.dispose();
+      throw e;
+    }
+    if (first) {
+      this.#plant = plant;
       this.rig = rig;
     } else {
       // After withdrawal the default posture is already standard, but the
@@ -209,14 +289,21 @@ export class MotionExecutor {
     this.groups = groups;
     this.posture = posture;
     this.dockEnd = (rig.dockStart ?? 0) + (rig.dockSeconds ?? 0);
-    this.parked = !!((action === "wait" || scan) && this.parked);
+    if (dual) {
+      if (home || docking) this.parkedArms = [true, true];
+      else if (!scan && action !== "wait") {
+        this.parkedArms[arm] = park;
+        if (sibling) this.parkedArms[1 - arm] = park;
+      }
+      this.parked = this.parkedArms[arm];
+    } else this.parked = !!((action === "wait" || scan) && this.parked);
     this.plan = next;
     this.#contactStart = this.reading?.bothPadsMs ?? 0;
     this.#segment = { action, home, park, scan: !!scan, start: time };
     if (!scan)
       this.last = {
         ...intent,
-        arm: this.group.id,
+        ...(both ? {} : { arm: intent.arm ?? this.group.id }),
         posture,
         ...(next.timings?.length ? { timings: next.timings } : {}),
       };
@@ -260,7 +347,16 @@ export class MotionExecutor {
       delete this.rig.gazeAt;
     }
     if (park) {
+      const unsettled = this.reading.arms?.some(
+        (reading, i) =>
+          this.parkedArms[i] &&
+          (reading.contacts ||
+            this.groups[i].initial.some(
+              (v, j) => Math.abs(v - reading.joints[j]) > 0.035,
+            )),
+      );
       if (
+        unsettled ||
         this.reading.fingerContacts ||
         this.group.initial.some(
           (v, i) => Math.abs(v - this.reading.q[i]) > 0.035,
@@ -292,6 +388,7 @@ export class MotionExecutor {
               tcp_xyz_m: sensors.tcp_xyz_m,
               gap_mm: sensors.gap_mm,
             }),
+      ...(action === "move_dual" ? { arms: sensors.arms } : {}),
       both_pads_ms: this.reading.bothPadsMs - this.#contactStart,
       contacts: this.reading.fingerContacts,
     });
@@ -302,7 +399,12 @@ export class MotionExecutor {
     if (!this.canDisturb) throw Error("当前动作无法扰动");
     this.#plant.moveTarget(object);
     const hold = this.plan.command(this.time);
-    this.plan = { ...this.plan, command: () => hold, trace: [] };
+    this.plan = {
+      ...this.plan,
+      command: () => hold,
+      trace: [],
+      otherTrace: [],
+    };
     this.#segment = null;
   }
   dispose() {

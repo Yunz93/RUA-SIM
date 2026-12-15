@@ -93,17 +93,19 @@ assert.throws(
     }),
   /不可达/,
 );
-assert.throws(
-  () =>
-    execution.submit({
-      action: "move_tcp",
-      arm: driver.standard[1].id,
-      points: [{ duration_s: 0.5 }],
-    }),
-  /park_arm/,
-);
 assert.deepEqual(execution.feedback(), before);
 assert.equal(execution.active, false);
+const switched = execution.submit({
+  action: "move_tcp",
+  arm: driver.standard[1].id,
+  points: [{ duration_s: 0.5 }],
+});
+assert.equal(
+  switched.plan.command(switched.plan.until).arms[0].width,
+  40 / 300,
+);
+execution.advance(switched.plan.until);
+execution.checkpoint();
 execution.advance(execution.submit(home).plan.until);
 assert.ok(atHome(execution.checkpoint().deviation));
 assert.equal(opened, 1);
@@ -208,13 +210,16 @@ assert.throws(
 const park = { action: "park_arm", arm: group.id };
 assert.deepEqual(
   taskDecision(park, { ...payload, sensors: { arm: group.id } }),
-  { action: "park_arm" },
+  park,
 );
+assert.deepEqual(taskDecision({ ...park, arm: "both" }, payload), {
+  action: "park_arm",
+  arm: "both",
+});
 assert.throws(
-  () => taskDecision(park, { ...payload, sensors: { arm: "another" } }),
-  /当前手臂/,
+  () => taskDecision({ ...park, arm: "unknown" }, payload),
+  /Invalid park_arm/,
 );
-assert.throws(() => taskDecision(park, payload), /当前手臂/);
 const nested = taskDecision(
   {
     action: {

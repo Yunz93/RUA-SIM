@@ -1,5 +1,6 @@
 import { expandServo } from "./kernel.ts";
 type Invoke = (name: string, args: Uint8Array) => Promise<ArrayBuffer>;
+type ArmTargets = { q: number[]; width: number }[];
 export interface ServoProgram {
   inputs: number;
   mapping: Float64Array;
@@ -8,6 +9,7 @@ export interface ServoProgram {
     angles: number[],
     gap: number,
     width: Float64Array,
+    arms?: ArmTargets,
   ) => void;
 }
 // One IPC round trip per solver batch. Never send a model, key, XML, or a
@@ -40,8 +42,8 @@ export async function nativeServo(packet: Float64Array, invoke: Invoke) {
 }
 export function directServo(program: ServoProgram) {
   const { packet, row } = servoPacket(program, 1);
-  return (time: number, q: number[], gap: number) => {
-    program.sample(time, q, gap, row(0));
+  return (time: number, q: number[], gap: number, arms?: ArmTargets) => {
+    program.sample(time, q, gap, row(0), arms);
     return expandServo(packet);
   };
 }

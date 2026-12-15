@@ -7,7 +7,7 @@
     "build": "node scripts/build.mjs",
     "typecheck": "tsc --noEmit",
     "bench:motion": "node scripts/bench-motion.mjs",
-    "test:core": "cargo test --locked --manifest-path core/Cargo.toml && npm run typecheck && node tests/unit/runtime-test.mjs && node tests/unit/teleop-test.mjs",
+    "test:core": "cargo test --locked --manifest-path core/Cargo.toml && npm run typecheck && node tests/unit/runtime-test.mjs && node tests/unit/teleop-test.mjs && node tests/unit/bimanual-test.mjs",
     "test": "npm run test:workbench && npm run test:loop && npm run test:exchange",
     "test:workbench": "node tests/unit/physics-test.mjs && node tests/unit/protocol-test.mjs && node tests/unit/compatibility-test.mjs && node tests/unit/policy-test.mjs && node tests/unit/g2-test.mjs && node tests/ui/workbench.mjs && node tests/ui/e2e.mjs && node tests/ui/g2.mjs && node tests/unit/improvements-test.mjs",
     "test:exchange": "node tests/unit/exchange-test.mjs && node tests/ui/exchange.mjs vision",

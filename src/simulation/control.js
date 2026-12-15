@@ -135,8 +135,17 @@ export function bindRobot(meta, root, config) {
   root.traverse((m) => {
     if (m.isMesh) m.castShadow = m.receiveShadow = true;
   });
-  const solvePose = (p, q) =>
-    inverse(chain, active, offset, new V(...xyz(p)).sub(new V(...base, 0)), q);
+  const yawOnly = active.length < 6;
+  const solvePose = (p, q, rot) =>
+    inverse(
+      chain,
+      active,
+      offset,
+      new V(...xyz(p)).sub(new V(...base, 0)),
+      q,
+      rot ?? (yawOnly ? [0, 0, 0, 1] : undefined),
+      yawOnly,
+    );
   const home = { x: 0.41, y: 1.05, z: 0.39 };
   const initial = solvePose(home, seed);
   requireValue(
@@ -163,6 +172,12 @@ export function bindRobot(meta, root, config) {
       "m",
     ],
     solvePose,
+    orientation_control: active.every((j) => j.type === "prismatic")
+      ? "fixed"
+      : yawOnly
+        ? "yaw"
+        : "full",
+    measuredRotation: (q) => fk(chain, offset, q).rot,
     feedback(q) {
       const a = q || [...initial, opening / 2, opening / 2];
       active.forEach((j, i) => j.set(a[i]));
@@ -194,6 +209,7 @@ export function groups(type, robot) {
     base,
     id,
     home: at(...home),
+    orientation_control: "yaw",
     opening: profile.opening,
     names: Array.from({ length: robots[type].count }, (_, n) => "J" + (n + 1)),
     units: Array(robots[type].count).fill("rad"),

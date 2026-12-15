@@ -48,6 +48,9 @@ try {
   const sticks = await points(".stick", 0.42);
   const aims = () => p.locator(".handAim span:nth-child(2)").allTextContents();
   const start = await aims();
+  await p.click(".episodeControls .record");
+  await advance(200);
+  assert.equal(await p.innerText(".episodeControls time"), "0.20 s");
   await touch("touchStart", sticks);
   await advance(410);
   await touch("touchEnd");
@@ -100,9 +103,58 @@ try {
   await p.keyboard.press("Space");
   await advance(200);
   assert.deepEqual(await aims(), afterCancel);
+  await p.click(".episodeControls .record");
+  await p.click(".episodeControls .replay");
+  assert.ok(await p.isDisabled(".handPad .grip"));
+  await advance(400);
+  await p.click(".episodeControls .replay");
+  await p.click(".episodeControls summary");
+  await p.fill(".episodeControls details input", "Lift");
+  await p.selectOption(".episodeControls details select", "20");
+  const file = p.waitForEvent("download");
+  await p.click(".saveEpisode");
+  const download = await file;
+  const { readFileSync } = await import("node:fs");
+  const demo = JSON.parse(readFileSync(await download.path(), "utf8"));
+  assert.equal(download.suggestedFilename(), "episode.json");
+  assert.equal(demo.schema, "rua.episode/1");
+  assert.equal(demo.meta.instruction, "Lift");
+  assert.equal(demo.meta.rate_hz, 20);
+  assert.ok(demo.steps.some((s) => s.obs.contacts.every((n) => n === 2)));
   await p.click("header [data-action=reset]");
   await advance(1600);
   assert.deepEqual(await aims(), start);
+  await p.check(".episodeControls input[type=checkbox]");
+  await p.click(".record");
+  await hold("cn", 300);
+  await p.click("header [data-action=reset]");
+  await advance(1600);
+  assert.match(await p.innerText(".episodeControls time"), /Interrupted/);
+  await p.click(".episodeControls summary");
+  const withImages = p.waitForEvent("download");
+  await p.click(".saveEpisode");
+  const data = JSON.parse(
+    readFileSync(await (await withImages).path(), "utf8"),
+  );
+  assert.equal(data.meta.status, "interrupted");
+  assert.deepEqual(data.meta.camera.size_px, [640, 480]);
+  assert.deepEqual(
+    data.frames_jpeg.map((f) => f.frame_index),
+    [1, 3, 5],
+  );
+  assert.ok(
+    data.frames_jpeg.every((f) =>
+      f.image.startsWith("data:image/jpeg;base64,"),
+    ),
+  );
+  assert.ok(
+    data.steps.at(-1).action.yaw_rad[0] < 0 &&
+      data.steps.at(-1).action.yaw_rad[1] > 0,
+  );
+  await p.selectOption(".replayMode", "state");
+  await p.click(".replay");
+  await advance(350);
+  assert.equal(await p.innerText("#play"), "Resume");
   await p.keyboard.press("Escape");
   assert.equal(await p.locator(".stick").count(), 0);
   await p.click("[data-action=teleop]");

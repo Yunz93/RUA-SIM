@@ -20,8 +20,10 @@ export function compilePath(
   let seed = prevQ || group.initial;
   for (let i = 0; i <= n; i++) {
     const time = from + i * dt,
-      { p } = motion(time);
-    const q = group.solvePose ? group.solvePose(p, seed) : group.reachable(p);
+      { p, rot } = motion(time);
+    const q = group.solvePose
+      ? group.solvePose(p, seed, rot)
+      : group.reachable(p);
     if (!q) {
       const e = new PathError(
         "UNREACHABLE · " + time.toFixed(2) + " 秒处路径不可达",

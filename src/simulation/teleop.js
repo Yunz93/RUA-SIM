@@ -1,5 +1,6 @@
 import { bodyProgram, jointNames, tree } from "./g2.js";
 import { createPlant } from "./plant.js";
+import { recorder } from "./teleop-recorder.js";
 import { dt } from "./servo.js";
 
 // One floating base and one contact solver. Each hand has its own IK seed,
@@ -29,6 +30,8 @@ function hand(group, other, dockSeconds) {
     q: group.initial.slice(),
     next: group.initial.slice(),
     motion: [0, 0, 0],
+    yaw: 0,
+    turn: 0,
     gap: group.opening,
     width: group.opening,
     closed: false,
@@ -43,7 +46,7 @@ function move(h) {
   h.limited = false;
   h.q = h.next;
   const length = Math.hypot(right, forward, up);
-  if (!length) return;
+  if (!length && !h.turn) return;
   // Robot-relative. In the rear overhead view, world +X points left.
   // Limit target wind-up when a pad hits the worktop or an object.
   if (h.xyz) {
@@ -67,7 +70,12 @@ function move(h) {
       z: h.target.z + forward * scale,
       y: h.target.y + up * scale,
     };
-    const q = h.group.solvePose(p, h.q);
+    const yaw = h.yaw + h.turn * 0.6 * interval * (scale / step);
+    const q = h.group.solvePose(
+      p,
+      h.q,
+      yaw ? [0, 0, Math.sin(yaw / 2), Math.cos(yaw / 2)] : undefined,
+    );
     if (
       !q ||
       q.some(
@@ -77,6 +85,7 @@ function move(h) {
       )
     )
       continue;
+    h.yaw = yaw;
     h.target = p;
     h.next = q;
     return;
@@ -84,7 +93,7 @@ function move(h) {
   h.limited = true;
 }
 
-export function createTeleop(mj, groups, objects, friction) {
+export function createTeleop(mj, groups, objects, friction, replay) {
   const dockSeconds = Math.max(1.2, ...groups.map((g) => g.minDock));
   const hands = groups.map((g, i) => hand(g, groups[1 - i], dockSeconds));
   const right = tree
@@ -125,11 +134,40 @@ export function createTeleop(mj, groups, objects, friction) {
     },
   };
   const sim = createPlant(mj, { objects, group, home: group.home, friction });
-  let time = 0;
+  const recording = recorder(
+    sim,
+    hands,
+    structuredClone(objects),
+    objects,
+    friction,
+  );
+  const inputs = replay?.inputs_100hz ?? replay?.steps.map((s) => s.input);
+  const initial = replay?.meta.initial;
+  if (initial) {
+    sim.restore(initial.plant);
+    hands.forEach((h, i) =>
+      Object.assign(h, structuredClone(initial.hands[i])),
+    );
+    ticks = initial.plant.tick;
+  }
+  let elapsed = 0,
+    frame = 0;
+  const read = () => sim.advance(ticks * dt, () => ({ width: 0 }));
+  let reading = read();
   return {
+    recording,
+    get replaying() {
+      return !!replay;
+    },
+    get finished() {
+      return frame === inputs?.length;
+    },
+    get progress() {
+      return frame * interval;
+    },
     hands,
     get ready() {
-      return time >= dockSeconds;
+      return ticks * dt >= dockSeconds;
     },
     grip(i) {
       const h = hands[i];
@@ -137,9 +175,27 @@ export function createTeleop(mj, groups, objects, friction) {
       h.hold = 0;
     },
     advance(seconds) {
-      time += seconds;
-      const reading = sim.advance(time, () => ({ width: 0 }));
-      for (const h of hands) h.xyz = h.group.measure(reading.whole.body);
+      elapsed += seconds;
+      while (
+        frame < Math.floor(elapsed / interval + 1e-8) &&
+        !this.finished &&
+        !reading.fault
+      ) {
+        if (inputs) {
+          const { left, right } = inputs[frame];
+          [left, right].forEach(({ motion, closed, turn }, i) => {
+            hands[i].turn = turn ?? 0;
+            hands[i].motion = motion;
+            if (closed !== hands[i].closed) this.grip(i);
+          });
+        }
+        reading = sim.advance((ticks + ticksPerUpdate) * dt, () => ({
+          width: 0,
+        }));
+        frame++;
+        for (const h of hands) h.xyz = h.group.measure(reading.whole.body);
+        recording.sample(reading);
+      }
       return reading;
     },
     dispose: sim.dispose,

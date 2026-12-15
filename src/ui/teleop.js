@@ -1,7 +1,8 @@
+import { episodeControls } from "./episode-controls.js";
 import { ic } from "./icons.js";
 import { tr, message } from "./i18n/index.js";
 
-const keys = ["WASDEQF", "IJKLOUH"];
+const keys = ["WASDEQFZC", "IJKLOUHNM"];
 
 // Pointer capture belongs to each control, never to the entire panel. Keys
 // and contacts are tracked separately so lifting one finger leaves others live.
@@ -13,7 +14,10 @@ export function mountTeleop(root, controller, actions) {
   const pointers = new Map();
   let fine = false;
   const enabled = () =>
-    controller.ready && !actions.paused() && !actions.fault();
+    !controller.replaying &&
+    controller.ready &&
+    !actions.paused() &&
+    !actions.fault();
   const panels = [];
   function clear() {
     pointers.clear();
@@ -39,7 +43,7 @@ export function mountTeleop(root, controller, actions) {
           <button type="button" class="grip">${ic("grip", 16)}<span></span><kbd>${grip}</kbd></button>
         </div>
       </div>
-      <div class="handReadout"><span></span><span></span></div>
+      <div class="handReadout"><span></span><small>${keys[i][7]} ↶ ↷ ${keys[i][8]}</small><span></span></div>
       <div class="handAim" title="${tr("距最近物体中心的左右、前后和高度差")}"><span></span><span></span><span></span><span></span><small>mm</small></div>`;
     root.append(el);
     const stick = el.querySelector(".stick");
@@ -141,6 +145,8 @@ export function mountTeleop(root, controller, actions) {
       p.stick.lastElementChild.style.transform = `translate(${x * radius}%,${-y * radius}%)`;
       for (const b of p.lifts)
         b.classList.toggle("active", !!on(b.dataset.lift));
+      controller.hands[i].turn =
+        (on(keys[i][7]) - on(keys[i][8])) * (precision ? 0.2 : 1);
       controller.hands[i].motion = [x, y, z].map((v) =>
         precision ? v * 0.2 : v,
       );
@@ -149,10 +155,16 @@ export function mountTeleop(root, controller, actions) {
       .querySelector(".fine")
       ?.setAttribute("aria-pressed", String(precision));
   }
+  let updateRecording;
   function render() {
     clear();
     panels.length = 0;
     root.innerHTML = `<div class="teleopBar"><span role="status"></span><button type="button" class="fine">${ic("target", 16)}${tr("精细操作")}<kbd>Shift</kbd></button></div>`;
+    updateRecording = episodeControls(
+      root.querySelector(".teleopBar"),
+      controller,
+      actions,
+    );
     panels.push(panel(0), panel(1));
     listen(root.querySelector(".fine"), "click", () => {
       fine = !fine;
@@ -199,6 +211,7 @@ export function mountTeleop(root, controller, actions) {
     });
   }
   function refresh() {
+    updateRecording();
     const fault = actions.fault();
     const live = enabled();
     set(
@@ -211,7 +224,7 @@ export function mountTeleop(root, controller, actions) {
             ? tr("双臂遥操")
             : tr("底盘停靠与躯干调姿"),
     );
-    root.classList.toggle("halted", !live);
+    root.classList.toggle("halted", !live && !controller.replaying);
     for (const [i, p] of panels.entries()) {
       const h = controller.hands[i];
       aim(p.offsets, h.xyz);

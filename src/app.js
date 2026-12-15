@@ -1,3 +1,7 @@
+import {
+  exportEpisode,
+  recordedPlayback,
+} from "./simulation/teleop-recorder.js";
 import { createTeleop } from "./simulation/teleop.js";
 import { mountTeleop } from "./ui/teleop.js";
 import { SimulationClock } from "./runtime/clock.ts";
@@ -662,6 +666,18 @@ function bodyPanel() {
     }
 }
 let teleop = null;
+const demos = {
+  mode: "physics",
+  last: null,
+  camera: false,
+  hz: 100,
+  label: "",
+  speed: 1,
+};
+function finishRecording(status = "interrupted") {
+  const episode = teleop?.driver.recording.stop(status);
+  if (episode?.steps.length) demos.last = episode;
+}
 function teleopButton() {
   return whole() && !teleop && !jog && !playing && !loop
     ? btn(
@@ -690,20 +706,32 @@ function pauseTeleop(paused) {
   solverClock.restart();
   teleopChrome();
 }
-function startTeleop() {
+function startTeleop(replay = null) {
+  finishRecording();
   if (!whole() || loop || jog || playing) return;
   const previous = teleop?.previous || {
     view,
     large: document.body.classList.contains("large"),
   };
-  const layout = objects.map((o) => ({
-    ...o,
-    x: o.x0 ?? o.x,
-    z: o.z0 ?? o.z,
-    y: 0,
-    rotation: null,
-  }));
-  const driver = createTeleop(mj, controller.standard, layout, friction);
+  const layout = replay
+    ? structuredClone(replay.meta.layout)
+    : objects.map((o) => ({
+        ...o,
+        x: o.x0 ?? o.x,
+        z: o.z0 ?? o.z,
+        y: 0,
+        rotation: null,
+      }));
+  const driver =
+    replay && demos.mode === "state"
+      ? recordedPlayback(replay, layout)
+      : createTeleop(
+          mj,
+          controller.standard,
+          layout,
+          replay?.meta.friction ?? friction,
+          replay,
+        );
   teleop?.ui.dispose();
   teleop?.driver.dispose();
   const state = {
@@ -715,11 +743,31 @@ function startTeleop() {
     visible: new Set(),
   };
   teleop = state;
+  w.rebuild(layout);
   state.ui = mountTeleop($("teleop"), driver, {
     objects: layout.filter((o) => o.kind !== "tray"),
     paused: () => state.paused,
     fault: () => state.fault,
     pause: () => pauseTeleop(true),
+    demos,
+    record() {
+      if (driver.recording.active) finishRecording("complete");
+      else {
+        demos.label = "";
+        driver.recording.start(
+          demos.camera
+            ? (reading) => {
+                w.wholePose(reading.whole.body);
+                w.sync(layout, null, state.visible);
+                return w.capture(false);
+              }
+            : null,
+        );
+      }
+    },
+    replay: () => startTeleop(driver.replaying ? null : demos.last),
+    save: () =>
+      download("episode", exportEpisode(demos.last, demos.hz, demos.label)),
   });
   document.body.classList.add("remote");
   for (const id of ["rail", "left", "right", "console"]) $(id).inert = true;
@@ -734,10 +782,12 @@ function startTeleop() {
   stepTeleop(0);
 }
 function exitTeleop() {
+  finishRecording();
   const { previous, driver, ui } = teleop;
   ui.dispose();
   driver.dispose();
   teleop = null;
+  w.rebuild(objects);
   document.body.classList.remove("remote");
   for (const id of ["rail", "left", "right", "console"]) $(id).inert = false;
   $("play").disabled = false;
@@ -757,7 +807,12 @@ function stepTeleop(seconds) {
   const state = teleop;
   if (state.paused) return;
   try {
-    const result = state.driver.advance(Math.min(0.05, seconds));
+    const { driver } = state;
+    const result = driver.advance(
+      Math.min(0.05, seconds) * (driver.replaying ? demos.speed : 1),
+    );
+    if (driver.recording.episode && !driver.recording.active) finishRecording();
+    if (driver.finished) pauseTeleop(true);
     w.wholePose(result.whole.body);
     w.sync(state.layout, null, state.visible);
     state.fault = result.fault;
@@ -765,6 +820,7 @@ function stepTeleop(seconds) {
     state.fault = e.message;
   }
   if (state.fault) {
+    finishRecording();
     state.paused = true;
     state.ui.clear();
     teleopChrome();
@@ -915,7 +971,14 @@ function panel() {
           [o.w, o.d, o.h].map((x) => Math.round(x * 300)).join(" × ") +
           " mm" +
           (o.kind !== "tray"
-            ? '<label for="objMass">' +
+            ? (o.kind === "box"
+                ? '<label for="objYaw">' +
+                  tr("物体偏航角") +
+                  ' (°)</label><input type="number" id="objYaw" data-prop="yaw" min="-180" max="180" value="' +
+                  (o.yaw_deg ?? 0) +
+                  '">'
+                : "") +
+              '<label for="objMass">' +
               tr("质量（克）") +
               '</label><input type="number" id="objMass" data-prop="mass" min="20" max="1000" step="10" value="' +
               Math.round((o.mass ?? 0.12) * 1000) +
@@ -1277,6 +1340,7 @@ function trace() {
     return w.trace(
       plan?.trace ?? [],
       !!(path && plan?.trace && !hidden.has("robot")),
+      plan?.otherTrace,
     );
   w.trace(
     target() && tray()
@@ -1497,6 +1561,7 @@ function update() {
         i === arm ? p : home(i),
         i === arm ? width : 0.46,
         reading?.q,
+        i === arm ? reading?.yaw_deg : 0,
       );
       if (i === arm) joints = j;
     }
@@ -1611,6 +1676,7 @@ function captureSceneSnapshot() {
       type: o.type,
       color: o.color,
       mass: o.mass,
+      yaw_deg: o.yaw_deg,
       x0: o.x0,
       z0: o.z0,
     })),
@@ -1632,6 +1698,7 @@ function applySceneSnapshot(snap) {
       o.name = names[s.color] + defs[s.type][1];
     }
     if (Number.isFinite(s.mass)) o.mass = s.mass;
+    o.yaw_deg = s.yaw_deg;
     o.x0 = s.x0;
     o.z0 = s.z0;
     return o;
@@ -2011,7 +2078,9 @@ function show(title, content, topic) {
 }
 async function download(name, content, xml = "") {
   const filename = name + (xml || ".json");
-  const data = xml ? content : JSON.stringify(content, null, 2);
+  const data = xml
+    ? content
+    : JSON.stringify(content, null, name === "episode" ? 0 : 2);
   if (window.__TAURI__?.core) {
     try {
       const saved = await window.__TAURI__.core.invoke("save_export", {
@@ -2559,6 +2628,10 @@ function actOnMotion(result) {
     until: plan.until,
     attempt: loop.attempt,
   });
+  if (runner.last?.adjusted) {
+    event("path_adjusted", { proposal: runner.last });
+    log(tr("预检发现干涉，已调整路径并复检"), "SYS");
+  }
   if (plan.timings?.length) {
     event("retimed", { timings: plan.timings });
     log("按关节或夹爪限速延长 " + plan.timings.length + " 段运动时间", "SYS");
@@ -3198,7 +3271,10 @@ $("logFilter").onchange = (event) => {
 };
 function dispatch(a, v) {
   if (teleop) {
-    if (a === "play") return pauseTeleop(!teleop.paused);
+    if (a === "play")
+      return teleop.driver.finished
+        ? startTeleop(demos.last)
+        : pauseTeleop(!teleop.paused);
     if (a === "reset") return startTeleop();
     if (a === "terminate") return exitTeleop();
     if (a === "contextLost") pauseTeleop(true);
@@ -3223,7 +3299,7 @@ function dispatch(a, v) {
     return;
   }
   if (a === "contextRestored") {
-    w.rebuild(objects);
+    w.rebuild(teleop?.layout ?? objects);
     w.buildRobot(type, activeRobot());
     if (teleop) {
       w.collisions(collisionView);
@@ -4023,6 +4099,7 @@ function dispatch(a, v) {
           type: o.type,
           color: o.color,
           mass: o.mass,
+          yaw_deg: o.yaw_deg,
           x: o.x0,
           z: o.z0,
         })),
@@ -4067,7 +4144,7 @@ $("reader").onchange = async (e) => {
     )
       throw Error();
     const ids = new Set();
-    const arr = j.objects.map(({ type, x, z, id, mass, color }) => {
+    const arr = j.objects.map(({ type, x, z, id, mass, color, yaw_deg }) => {
       if (
         !Number.isInteger(type) ||
         !defs[type] ||
@@ -4086,6 +4163,8 @@ $("reader").onchange = async (e) => {
         x0: x,
         z0: z,
       };
+      if (item.kind === "box" && Number.isFinite(yaw_deg))
+        item.yaw_deg = clamp(yaw_deg, -180, 180);
       if (color && item.kind !== "tray" && Object.hasOwn(names, color)) {
         item.color = color;
         item.name = names[color] + defs[type][1];
@@ -4141,6 +4220,18 @@ document.addEventListener("input", (e) => {
   }
 });
 document.addEventListener("change", (e) => {
+  if (e.target.dataset.prop === "yaw") {
+    const o = find(choice);
+    if (!o || o.kind !== "box") return;
+    if (t || loop || jog || teleop || !e.target.checkValidity()) {
+      e.target.value = o.yaw_deg ?? 0;
+      return;
+    }
+    pushUndo();
+    o.yaw_deg = Number(e.target.value);
+    reset();
+    pick(o.id);
+  }
   if (e.target.dataset.prop === "mass") {
     const o = find(choice);
     if (!o || o.kind === "tray") return;

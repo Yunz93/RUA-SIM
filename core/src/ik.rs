@@ -70,6 +70,20 @@ fn damped(columns: &[[f64; 6]], residual: [f64; 6]) -> [f64; 6] {
 // Rows: kind (fixed/revolute/prismatic), offset3, rotation4, axis3, min, max.
 // Expose a result only on convergence. Failed probes must never change a seed.
 pub fn inverse(links: &[f64], tcp: V, goal: V, seed: &mut [f64]) -> bool {
+    inverse_pose(links, tcp, goal, [0., 0., 0., 1.], seed)
+}
+
+pub fn inverse_pose(links: &[f64], tcp: V, goal: V, target: Q, seed: &mut [f64]) -> bool {
+    solve(links, tcp, goal, target, seed, false)
+}
+
+pub fn solve(links: &[f64], tcp: V, goal: V, target: Q, seed: &mut [f64], yaw_only: bool) -> bool {
+    let norm = target.iter().map(|v| v * v).sum::<f64>().sqrt();
+    if !norm.is_finite() || norm < 1e-12 {
+        return false;
+    }
+    let target = target.map(|x| x / norm);
+    let heading = rotate(target, [1., 0., 0.]);
     let n = seed.len();
     if n == 0
         || n > MAX_AXES
@@ -116,29 +130,55 @@ pub fn inverse(links: &[f64], tcp: V, goal: V, seed: &mut [f64]) -> bool {
         }
         p = add(p, rotate(r, tcp));
         let dp = sub(goal, p);
-        let angle = 2. * r[3].clamp(-1., 1.).abs().acos();
-        if len(dp) < 0.000035 && angle < 0.0003 {
-            seed.copy_from_slice(&angles[..n]);
-            return true;
-        }
-        let axis = [r[0], r[1], r[2]];
+        let e = mul(target, [-r[0], -r[1], -r[2], r[3]]);
+        let axis = vec3(&e);
         let magnitude = len(axis);
-        let w = if magnitude > 0. {
+        let mut yaw_gradient = [0.; 3];
+        let error = if yaw_only {
+            // Project tool X onto XY. Differentiate atan2(y, x) along each world axis.
+            let [x, y, z] = rotate(r, [1., 0., 0.]);
+            let d = x * x + y * y;
+            if d < 1e-12 || heading[0].hypot(heading[1]) < 1e-9 {
+                return false;
+            }
+            yaw_gradient = [-x * z / d, -y * z / d, 1.];
+            [
+                0.,
+                0.,
+                (heading[1] * x - heading[0] * y).atan2(heading[0] * x + heading[1] * y),
+            ]
+        } else if magnitude > 0. {
+            let angle = 2. * magnitude.atan2(e[3].abs());
             scale(
                 axis,
-                if r[3] < 0. {
-                    angle * WEIGHT / magnitude
+                if e[3] < 0. {
+                    -angle / magnitude
                 } else {
-                    -angle * WEIGHT / magnitude
+                    angle / magnitude
                 },
             )
         } else {
             [0.; 3]
         };
+        if len(dp) < 0.000035 && len(error) < 0.0003 {
+            seed.copy_from_slice(&angles[..n]);
+            return true;
+        }
+        let w = scale(error, WEIGHT);
         for i in 0..n {
             let (a, pivot, slide) = axes[i];
             let v = if slide { a } else { cross(a, sub(p, pivot)) };
-            let b = if slide { [0.; 3] } else { scale(a, WEIGHT) };
+            let b = if slide {
+                [0.; 3]
+            } else if yaw_only {
+                [
+                    0.,
+                    0.,
+                    WEIGHT * a.iter().zip(yaw_gradient).map(|(x, y)| x * y).sum::<f64>(),
+                ]
+            } else {
+                scale(a, WEIGHT)
+            };
             columns[i] = [v[0], v[1], v[2], b[0], b[1], b[2]];
         }
         let y = damped(&columns[..n], [dp[0], dp[1], dp[2], w[0], w[1], w[2]]);
@@ -153,6 +193,55 @@ pub fn inverse(links: &[f64], tcp: V, goal: V, seed: &mut [f64]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn pose_targets() {
+        use std::f64::consts::PI;
+        let mut z = [1., 0., 0., 0., 0., 0., 0., 1., 0., 0., 1., -PI, PI];
+        for angle in [PI / 2., -PI / 2., PI] {
+            let mut q = [0.];
+            let (s, c) = (angle / 2.).sin_cos();
+            assert!(inverse_pose(&z, [0.; 3], [0.; 3], [0., 0., s, c], &mut q));
+            assert!((q[0] - angle).abs() < 0.0003);
+        }
+        let mut x = z;
+        x[8] = 1.;
+        x[10] = 0.;
+        let mut y = z;
+        y[9] = 1.;
+        y[10] = 0.;
+        let target = mul(
+            [0.15f64.sin(), 0., 0., 0.15f64.cos()],
+            [0., 0.1f64.sin(), 0., 0.1f64.cos()],
+        );
+        let mut q = [0., 0.];
+        assert!(inverse_pose(
+            &[x, y].concat(),
+            [0.; 3],
+            [0.; 3],
+            target,
+            &mut q
+        ));
+        assert!((q[0] - 0.3).abs() < 0.0003 && (q[1] - 0.2).abs() < 0.0003);
+        z[12] = 0.1;
+        let mut seed = [0.];
+        assert!(!inverse_pose(
+            &z,
+            [0.; 3],
+            [0.; 3],
+            [0., 0., 1., 0.],
+            &mut seed
+        ));
+        assert_eq!(seed, [0.]);
+        assert!(solve(
+            &z,
+            [0.; 3],
+            [0.; 3],
+            [0.1, 0., 0., 1.],
+            &mut seed,
+            true
+        ));
+        assert!(!inverse_pose(&z, [0.; 3], [0.; 3], [0.; 4], &mut seed));
+    }
     #[test]
     fn slide_and_unreachable() {
         let l = [2., 0., 0., 0., 0., 0., 0., 1., 1., 0., 0., -1., 1.];

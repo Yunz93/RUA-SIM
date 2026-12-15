@@ -3,6 +3,7 @@ export function taskActions(robot) {
     "observe",
     ...(robot.look_limits_deg ? ["move_head"] : []),
     "move_tcp",
+    ...(robot.can_bimanual ? ["move_dual"] : []),
     "set_gripper",
     "wait",
     "retry",

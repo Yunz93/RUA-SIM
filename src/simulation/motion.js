@@ -1,5 +1,6 @@
 // A proposal is atomic. Check every segment before advancing the simulator.
 // Planner coordinates are metres, Z up. The viewport uses 0.3 m units, Y up.
+import { waypointRotation, interpolateRotation } from "./orientation.js";
 import { compilePath } from "./trajectory.js";
 import { PathError, dt } from "./servo.js";
 import { motionBinding } from "./resources.js";
@@ -75,6 +76,8 @@ export function compileMotion(
               "speed_m_s",
               "width_mm",
               "arc_m",
+              "yaw_deg",
+              "rpy_deg",
             ].includes(k),
           ),
         "路径点字段无效",
@@ -109,6 +112,7 @@ export function compileMotion(
         "夹爪宽度超出行程 0～" + Math.round(group.opening * 1000) + " mm",
       );
       const a = start;
+      const rot = waypointRotation(wp, group.orientation_control, a.rot);
       const path = (u) => {
         const v = smooth(u);
         return {
@@ -119,6 +123,7 @@ export function compileMotion(
               interpolate(a.p.y, end.y, v) +
               (arc / scale) * Math.sin(Math.PI * u) ** 2,
           },
+          ...(rot ? { rot: interpolateRotation(a.rot, rot, v) } : {}),
           width: interpolate(a.width, gap, v),
         };
       };
@@ -190,7 +195,7 @@ export function compileMotion(
           requested_s: seconds,
           duration_s: span,
         });
-      paths.push({ until, command });
+      paths.push({ until, command, begin });
       start = command(until);
       from = until;
     } catch (e) {
@@ -211,6 +216,7 @@ export function compileMotion(
     trace,
     until: from,
     dockSeconds,
+    segments: paths.map(({ begin, until }) => ({ begin, until })),
     command(t) {
       if (t <= time + dockSeconds) return initial;
       return (paths.find((p) => t <= p.until) ?? paths.at(-1)).command(t);
@@ -238,7 +244,7 @@ export function returnPath(group, time, previous, rig) {
     const points = [
       ...start,
       ...(via > 0 ? [{ offset_m: [0, 0, via], duration_s: 1.6 }] : []),
-      { ref: "home", duration_s: 3.5 },
+      { ref: "home", duration_s: 3.5, ...(previous.rot ? { yaw_deg: 0 } : {}) },
     ];
     try {
       result = compileMotion(

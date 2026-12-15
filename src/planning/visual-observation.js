@@ -13,6 +13,7 @@ const sensorKeys = [
   "measured_arm",
   "posture",
   "tcp_xyz_m",
+  "tcp_rpy_deg",
   "commanded_xyz_m",
   "gap_mm",
   "commanded_gap_mm",
@@ -28,6 +29,8 @@ export function robotObservation({ robot: capabilities, sensors }) {
     "postures",
     "can_dock",
     "can_switch_arm",
+    "orientation_control",
+    "can_bimanual",
     "forward_arms",
     "shared_ik",
     "camera",
@@ -37,5 +40,13 @@ export function robotObservation({ robot: capabilities, sensors }) {
     "max_path_s",
     "simulation_step_s",
   ]);
-  return { robot, sensors: select(sensors, sensorKeys) };
+  const safe = select(sensors, sensorKeys);
+  if (sensors?.arms)
+    safe.arms = Object.fromEntries(
+      ["left_arm", "right_arm"].map((id) => [
+        id,
+        select(sensors.arms[id], sensorKeys),
+      ]),
+    );
+  return { robot, sensors: safe };
 }

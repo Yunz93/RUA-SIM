@@ -34,6 +34,27 @@ pub extern "C" fn solve(links: usize, n: usize) -> bool {
     })
 }
 #[no_mangle]
+pub extern "C" fn solve_pose(links: usize, n: usize, yaw_only: bool) -> bool {
+    if links > 258 || n > 16 {
+        return false;
+    }
+    DATA.with_borrow_mut(|b| {
+        let end = links * super::ik::LINK;
+        if b.len() < end + 10 + n {
+            return false;
+        }
+        let (rows, tail) = b.split_at_mut(end);
+        super::ik::solve(
+            rows,
+            tail[..3].try_into().unwrap(),
+            tail[3..6].try_into().unwrap(),
+            tail[6..10].try_into().unwrap(),
+            &mut tail[10..10 + n],
+            yaw_only,
+        )
+    })
+}
+#[no_mangle]
 pub extern "C" fn check_joints(n: usize) -> usize {
     DATA.with_borrow(|b| {
         if n > super::MAX_OUTPUTS || b.len() < 3 * n {

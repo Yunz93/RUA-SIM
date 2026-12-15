@@ -85,14 +85,15 @@ function guide({ robot, perception }) {
         "You may store fixed reference points via landmarks:[{name,xyz_m:[x,y,z]}]. Object ids always refer to current centers; initial_xyz_m gives starting centers for relative offsets.",
       has("move_head") &&
         "move_head takes absolute pan_deg and tilt_deg (positive tilt looks down); duration is computed automatically.",
+      "Waypoints accept yaw_deg about world Z or rpy_deg:[roll,pitch,yaw] in degrees (ZYX, full arms only), never both. Use robot.orientation_control. Omission holds orientation. Read tcp_rpy_deg.",
       "move_tcp or retry takes arm and points. Each point specifies xyz_m:[x,y,z] or ref (home, current, previous, or a landmark), optional offset_m, arc_m, width_mm, and either duration_s or speed_m_s (or one top-level duration_s/speed_m_s). Positions refer to the gripper center. Merge consecutive waypoints (including gripper open/close) into one points array until new feedback is needed. width_mm persists as the command; gap_mm is the measured pad gap. Verify contacts==2 while carrying. If tcp_xyz_m stays above commanded_xyz_m while pressing down, you may have hit a surface. Stationary points require duration_s. both_pads_ms in recent_motion is cumulative dual-pad contact time (10 ms sampling). Unless strict timing is needed, set allow_slowdown:true at top level so segments exceeding speed limits can be automatically retimed (see last_path.timings). On rejection, inspect rejection.detail and revise. set_gripper takes width_mm and duration_s. wait holds the current command for duration_s of simulation time.",
       robot.arms.length > 1 &&
         !has("park_arm") &&
         "After choosing an arm on the first move, keep using the same arm for this run.",
       robot.shared_ik &&
         "robot.shared_ik lists xy_m and z_m samples reachable by both arms in standard posture (kinematic reachability only, not free-space guarantee). Use a clear intermediate spot for cross-arm handovers and watch remaining_requests.",
-      has("park_arm") &&
-        "When base=home or parked=true you may choose either arm (measured_arm only indicates sensor source). Otherwise call park_arm before switching arms. Only one arm moves at a time.",
+      has("move_dual") &&
+        "Use move_dual with left_arm:{points:[...]} and right_arm:{points:[...]} to move simultaneously. The shorter path holds. Single-arm commands hold the other arm. Check sensors.arms. park_arm accepts arm left_arm/right_arm/both, default active. For move_tcp/retry/move_dual set avoid_obstacles:true to allow local detours.",
       has("move_base") &&
         "move_base accepts destination:'dock' or 'home' (returning home opens the gripper and parks the arm first). The first arm motion docks automatically. Optional dock_s." +
           (has("set_posture")
@@ -114,14 +115,15 @@ function guide({ robot, perception }) {
       "可附 landmarks:[{name,xyz_m:[x,y,z]}] 保存任意固定参考点。物体 id 始终指向最新中心。initial_xyz_m 是初始中心，按原位计算相对位移，勿重复累加。",
     has("move_head") &&
       "move_head 用绝对 pan_deg、tilt_deg，正倾角向下，时长自动计算。",
+    "按 orientation_control 选择姿态。路径点可选 yaw_deg（世界 Z 偏航）或 rpy_deg:[滚转,俯仰,偏航]（度，ZYX，仅 full），二选一，省略保持。实测 tcp_rpy_deg。",
     "move_tcp 或 retry 指定 arm 和 points 数组。每个点用 xyz_m:[x,y,z] 或 ref，附可选 offset_m:[dx,dy,dz]、arc_m、width_mm，逐点指定 duration_s 或 speed_m_s 二选一。也可只在动作顶层给统一均速或均分的总时长。ref 可用 home、current、previous(默认上一点)、自定义地标。位置指夹爪中心。将连续运动合并到一个 points，开闭夹爪也可作为独立路径点，直到需要新反馈再分轮。width_mm 是开度指令并持续生效，gap_mm 是实测指垫最小间距，可能小于指令值。闭合前确认夹持位置与物体高度重合。contacts 为接触指垫数，搬运中注意核实双指接触。若已下压但 tcp_xyz_m 高于 commanded_xyz_m，可能已接触支撑面，避免反复下压。静止点须用时长。recent_motion 中 both_pads_ms 是该段双指同时接触的累计采样时长，接触传感器采样间隔 10 毫秒。对时长无硬性要求时，建议在 move_tcp、retry、set_gripper 顶层设 allow_slowdown:true，允许本地仅对超速段延长时间，实际调整见 last_path.timings。否则严格按指定时长校验。拒绝后参考 rejection.detail 修改路径。set_gripper 指定 width_mm、duration_s。wait 指定 duration_s，按仿真时间保持当前命令。",
     robot.arms.length > 1 &&
       !has("park_arm") &&
       "首段选定手臂后，本轮运行保持同一手臂。",
     robot.shared_ik &&
       "robot.shared_ik 为标准姿态下各臂都能逆解的采样点，可组合任一 xy_m 和 z_m。仅表示运动学可达，非空位保证。跨臂搬运可自行选择双方可达的空位中转。注意物体间距，保存需要记住的原位。多步骤任务可用 plan 记下分工、落点与进度，注意剩余轮数。",
-    has("park_arm") &&
-      "base=home 或 parked=true 时可直接选任一 arm，measured_arm 只标识传感器来源。其余情况下切换手臂前先 park_arm 松爪收臂。单次仅驱动一臂。",
+    has("move_dual") &&
+      "move_dual 传 left_arm:{points:[...]} 和 right_arm:{points:[...]} 同时运动，短路径末端保持。单臂动作时另一臂保持夹持和位姿。分别读 sensors.arms。park_arm 的 arm 可选 left_arm/right_arm/both，默认当前臂。move_tcp/retry/move_dual 可用 avoid_obstacles:true 允许局部绕行。",
     has("move_base") &&
       "底盘只支持 move_base 指定 destination 为 dock 或 home，退回前会先松爪收臂。首次操作臂自动停靠。可指定 dock_s。" +
         (has("set_posture")

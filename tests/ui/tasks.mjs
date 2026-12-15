@@ -241,6 +241,35 @@ try {
   }
   assert.equal(base.events.filter((e) => e.type === "return_end").length, 2);
   const items = [{ id: "a", type: 6, x: 0.93, z: -0.86 }];
+  const approach = (x) => ({
+    points: [
+      { xyz_m: [x, 0.258, 0.146], duration_s: 3.8, yaw_deg: 0 },
+      { xyz_m: [x, 0.258, 0.036], duration_s: 1.5 },
+      { width_mm: 68, duration_s: 0.85 },
+      { offset_m: [0, 0, 0.12], duration_s: 1.6 },
+    ],
+  });
+  await run(
+    "双臂同时举起两个方块",
+    "vision",
+    [...items, { id: "c", type: 7, x: -0.93, z: -0.86 }],
+    [
+      {
+        action: "move_dual",
+        left_arm: approach(0.279),
+        right_arm: approach(-0.279),
+        allow_slowdown: true,
+      },
+      { action: "finish", answer: "已同步抓举" },
+    ],
+  );
+  assert.ok(calls[0].robot.can_bimanual);
+  assert.ok(calls.every((c) => !c.objects && !c.robot.friction));
+  for (const arm of Object.values(calls[1].sensors.arms)) {
+    assert.equal(arm.contacts, 2);
+    assert.ok(arm.tcp_xyz_m[2] > 0.15);
+    assert.equal(arm.tcp_rpy_deg.length, 3);
+  }
   const shifted = await run(
     "把方块移近桌面中央十厘米，途中悬停三秒",
     "truth",

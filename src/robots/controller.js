@@ -1,3 +1,4 @@
+import { rpy } from "../simulation/orientation.js";
 import { taskActions } from "./capabilities.js";
 import { robots } from "./catalog.js";
 import { groups } from "../simulation/control.js";
@@ -36,6 +37,7 @@ const drivers = { analytic: fixed, serial: fixed, g2 };
 function describe(g) {
   return {
     id: g.id,
+    orientation_control: g.orientation_control ?? "fixed",
     opening_mm: Math.round(g.opening * 1000),
     home_xyz_m: xyz(g.home),
     min_dock_s: g.minDock,
@@ -174,6 +176,8 @@ export function createController(type, custom = null) {
       const arms = binding ? [binding.group] : standard;
       const capabilities = {
         robot: profile.code,
+        orientation_control: arms[0].orientation_control ?? "fixed",
+        can_bimanual: !!driver.bimanual && arms.length === 2,
         arms: arms.map(describe),
         postures: binding ? [binding.posture] : Object.keys(postures),
         can_switch_arm: !!driver.switchArm && arms.length > 1,
@@ -207,6 +211,15 @@ export function createController(type, custom = null) {
         ...angles,
         arm: binding?.group.id,
         posture: binding?.posture,
+        tcp_rpy_deg: reading
+          ? binding.group.measuredRotation
+            ? rpy(
+                binding.group.measuredRotation(
+                  reading.whole?.body ?? reading.q,
+                ),
+              )
+            : [0, 0, reading.yaw_deg ?? 0]
+          : undefined,
         tcp_xyz_m: reading ? measuredTCP(binding.group, reading) : undefined,
         commanded_xyz_m: command ? xyz(command.p) : undefined,
         gap_mm: reading ? Math.round(reading.width * 300) : undefined,

@@ -22,6 +22,12 @@ export function validateSetpoint(group, cmd, time) {
     return;
   }
   if (group.manual) return;
+  if (group.dual) {
+    if (cmd.arms?.length !== 2)
+      throw new PathError("Missing dual targets", time);
+    for (const [i, g] of group.dual.entries())
+      validateSetpoint(g, cmd.arms[i], time);
+  }
   validateJoints(group, cmd.q, time);
 }
 export function validateJoints(group, q, time) {

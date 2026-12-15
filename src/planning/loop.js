@@ -2,6 +2,7 @@ export { ControlLoop, maxRounds } from "./control-loop.ts";
 export const labels = {
   goal: "解析指令",
   move_head: "转头观察",
+  move_dual: "双臂同步",
   move_tcp: "移动末端",
   set_gripper: "调整夹爪",
   wait: "保持姿态",
@@ -34,6 +35,16 @@ export function liveObservation(objects, neutral = false) {
     ...(neutral
       ? {
           kind: o.kind,
+          ...(o.rotation
+            ? {
+                quat: [
+                  o.rotation[0],
+                  -o.rotation[2],
+                  o.rotation[1],
+                  o.rotation[3],
+                ],
+              }
+            : { yaw_deg: o.yaw_deg ?? 0 }),
           support_z_m: o.support_z_m,
           wall_thickness_m: o.wall_thickness_m,
           mass_kg: o.kind === "tray" ? undefined : (o.mass ?? 0.12),

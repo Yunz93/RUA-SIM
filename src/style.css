@@ -2767,3 +2767,76 @@ footer .local.remote {
     min-width: 0;
   }
 }
+.episodeControls,
+.episodeControls label,
+.episodeControls details div {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.episodeControls {
+  font-size: 12px;
+  border-left: 1px solid var(--edge);
+  padding-left: 8px;
+}
+.episodeControls [hidden] {
+  display: none;
+}
+.episodeControls label,
+.episodeControls summary {
+  cursor: pointer;
+}
+.episodeControls input[type="checkbox"] {
+  width: auto;
+  accent-color: var(--accent);
+}
+.episodeControls .record::before {
+  content: "";
+  background: #cc392a;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+}
+.episodeControls .recording {
+  color: #c53629;
+}
+.episodeControls .recording::before {
+  border-radius: 2px;
+}
+.episodeControls select {
+  width: auto;
+  padding: 5px;
+}
+.episodeControls details div {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  flex-wrap: wrap;
+  width: min(260px, 90vw);
+  border-radius: 12px;
+  padding: 12px;
+  background: var(--surface);
+  border: 1px solid var(--edge);
+}
+.episodeControls input[type="text"] {
+  width: 100%;
+}
+.episodeControls .saveEpisode {
+  background: var(--accent);
+  color: white;
+  flex: 1;
+}
+@media (max-width: 1260px) {
+  .teleopBar {
+    top: 60px;
+    gap: 6px;
+    flex-wrap: wrap;
+    justify-content: center;
+    max-width: 96%;
+    width: max-content;
+  }
+  .episodeControls {
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+}

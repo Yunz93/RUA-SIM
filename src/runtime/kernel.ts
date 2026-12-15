@@ -22,6 +22,7 @@ const core = new WebAssembly.Instance(new WebAssembly.Module(bytes))
   memory: WebAssembly.Memory;
   buffer: (length: number) => number;
   solve: (links: number, axes: number) => number;
+  solve_pose: (links: number, axes: number, yawOnly: boolean) => number;
   velocity: (n: number, seconds: number, first: boolean) => number;
   frame_buffer: () => number;
   analyze_depth: (near: number, far: number) => number;
@@ -81,16 +82,24 @@ export function inverse(
   tcp: Vector,
   goal: Vector,
   seed: number[],
+  targetQuat?: [number, number, number, number],
+  yawOnly = false,
 ) {
   if (active.length !== seed.length) return null;
   const links = chains.get(chain) ?? encode(chain);
   const n = links.length;
-  const b = scratch(n + 6 + seed.length);
+  const at = n + (targetQuat ? 10 : 6);
+  const b = scratch(at + seed.length);
   b.set(links);
   b.set([tcp.x, tcp.y, tcp.z, goal.x, goal.y, goal.z], n);
-  b.set(seed, n + 6);
-  return core.solve(chain.length, seed.length)
-    ? Array.from(b.subarray(n + 6))
+  if (targetQuat) b.set(targetQuat, n + 6);
+  b.set(seed, at);
+  return (
+    targetQuat
+      ? core.solve_pose(chain.length, seed.length, yawOnly)
+      : core.solve(chain.length, seed.length)
+  )
+    ? Array.from(b.subarray(at))
     : null;
 }
 export function invalidAxis(active: Joint[], q: number[]) {

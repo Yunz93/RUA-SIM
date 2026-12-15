@@ -44,6 +44,16 @@ In the **G2 workcell**, open **Task** or **Robot** and select **Dual-arm control
 
 **Space** pauses or resumes control. Switching away pauses the simulation. **Reset** restarts teleoperation from a copy of the initial layout. Select **Exit controls** or press **Esc** to restore the previous workbench.
 
+Rotate the left wrist with **Z / C** and the right wrist with **N / M**. To practice picking up a rotated block, set **Object yaw** in **Properties** before entering manual control.
+
+### Record and replay a demonstration
+
+1. After docking, select **Record**. Enable **Head camera** first to include 640 × 480 JPEGs at 10 Hz. Recording stops at 60 seconds of simulation time. Pauses do not count.
+2. Select **Stop recording**. Choose **Physics** to run the inputs through MuJoCo again or **Trajectory** to view the recorded poses. Select **Replay** and choose 0.5×, 1× or 2× speed. Live arm controls are disabled during replay.
+3. Open **Export demo**, enter an optional task label and select 20, 50 or 100 Hz. Download `episode.json` before recording again or closing the app. Resetting or leaving during recording marks the demo as interrupted.
+
+The [offline converter](tools/field/convert_episode.py) writes HDF5 with timestamps, actions, measurements and optional camera frames. Install `h5py` in your Python environment and run `python tools/field/convert_episode.py episode.json`. See the [data format](tools/field/episode.md) for units and frame alignment.
+
 ## Run your first task
 
 1. Open **G2 workcell** and select **Run** to put the orange cube in the tray.
@@ -96,6 +106,7 @@ Start each example in the original G2 layout. Try RGB for observation and ground
 
 | Goal | Instruction |
 | --- | --- |
+| Lift with both arms | `Use both arms at once to lift the orange and blue cubes, then put them back.` |
 | Observe | `Look down and count the blocks. Report their colors without moving them.` |
 | Move one block | `Put the blue block in the gray tray. Leave the orange block where it is.` |
 | Move a precise distance | `Move the orange block 6 cm along the negative world X axis. Leave everything else in place.` |

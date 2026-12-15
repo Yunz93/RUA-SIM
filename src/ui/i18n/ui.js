@@ -1,6 +1,22 @@
 export default {
+  物理重演: "Physics",
+  轨迹回看: "Trajectory",
+  回放方式: "Replay mode",
+  录制: "Record",
+  停止录制: "Stop recording",
+  回放: "Replay",
+  停止回放: "Stop replay",
+  回放速度: "Replay speed",
+  导出示范: "Export demo",
+  采样率: "Sample rate",
+  任务标签: "Task label",
+  已中断: "Interrupted",
   "距最近物体中心的左右、前后和高度差":
     "Left/right, forward/back and height offsets to the nearest object",
+  "预检发现干涉，已调整路径并复检":
+    "Adjusted and rechecked the path to avoid a collision",
+  双臂同步: "Dual-arm motion",
+  物体偏航角: "Object yaw",
   双臂遥操: "Dual-arm control",
   退出遥操: "Exit controls",
   遥操已暂停: "Controls paused",

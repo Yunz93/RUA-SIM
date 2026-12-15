@@ -16,6 +16,7 @@ import {
 
 export const g2 = {
   switchArm: true,
+  bimanual: true,
   headSpeed: (name) => tree.find((j) => j.name === name).velocity,
   preview: planStation,
   station: {

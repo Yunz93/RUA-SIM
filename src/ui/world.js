@@ -292,7 +292,7 @@ export function world(el, dispatch) {
       box(f, 0.02, 0.127, 0.123, black, -d * 0.021, -0.668, 0, 0.005);
       return f;
     });
-    function pose(p, grip) {
+    function pose(p, grip, yaw = 0) {
       const s = solve(k, b, p);
       const basis = (dir, n) =>
         new T.Matrix4().makeBasis(dir.clone().cross(n).normalize(), dir, n);
@@ -309,6 +309,8 @@ export function world(el, dispatch) {
         g.quaternion.setFromRotationMatrix(basis(dir, s.normal));
       }
       hand.position.copy(s.c);
+      hand.rotation.y = yaw / rad;
+      s.angles[s.angles.length - 1] += yaw;
       fingers.forEach(
         (x, i) => (x.position.x = (i ? 1 : -1) * (grip / 2 + 0.03)),
       );
@@ -416,7 +418,8 @@ export function world(el, dispatch) {
       const a = items[o.id];
       if (!a) continue;
       a.g.position.set(o.x, 0, o.z);
-      a.body.quaternion.fromArray(o.rotation || [0, 0, 0, 1]);
+      if (o.rotation) a.body.quaternion.fromArray(o.rotation);
+      else a.body.rotation.set(0, ((o.yaw_deg ?? 0) * pi) / 180, 0);
       a.body.position.copy(
         V(0, -o.h / 2, 0).applyQuaternion(a.body.quaternion),
       );
@@ -441,26 +444,32 @@ export function world(el, dispatch) {
     table.visible = !hidden.has("table");
     dirty = true;
   }
-  function trace(points, visible) {
+  function trace(points, visible, other) {
     remove(path);
     path = group(scene);
     dirty = true;
-    if (!visible || !points.length) return;
-    const g = new T.BufferGeometry().setFromPoints(points);
-    const line = new T.Line(
-      g,
-      new T.LineDashedMaterial({
-        color: 0xad4509,
-        dashSize: 0.045,
-        gapSize: 0.035,
-        transparent: true,
-        opacity: 0.87,
-      }),
-    );
-    line.computeLineDistances();
-    path.add(line);
-    for (const p of [points[0], points.at(-1)])
-      mesh(path, new T.SphereGeometry(0.029, 16, 12), accent, p.x, p.y, p.z);
+    if (!visible) return;
+    for (const [route, color] of [
+      [points, 0xad4509],
+      [other, 0x327797],
+    ]) {
+      if (!route?.length) continue;
+      const g = new T.BufferGeometry().setFromPoints(route);
+      const line = new T.Line(
+        g,
+        new T.LineDashedMaterial({
+          color,
+          dashSize: 0.045,
+          gapSize: 0.035,
+          transparent: true,
+          opacity: 0.87,
+        }),
+      );
+      line.computeLineDistances();
+      path.add(line);
+      for (const p of [route[0], route.at(-1)])
+        mesh(path, new T.SphereGeometry(0.029, 16, 12), accent, p.x, p.y, p.z);
+    }
     dirty = true;
   }
   function resize() {
@@ -718,11 +727,11 @@ export function world(el, dispatch) {
       mobile.pose(q);
       dirty = true;
     },
-    pose(i, p, grip, q) {
+    pose(i, p, grip, q, yaw) {
       dirty = true;
       return arms[i].feedback
         ? arms[i].feedback(q)
-        : arms[i].pose(p, grip).map((x) => x / rad);
+        : arms[i].pose(p, grip, yaw).map((x) => x / rad);
     },
     move(v) {
       moveMode = v;

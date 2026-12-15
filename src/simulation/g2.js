@@ -68,8 +68,15 @@ export function makeGroup(side, sign, seed, pose = posture) {
     rotation: toolRotation.clone().invert(),
   });
   const active = chain.filter((j) => j.type !== "fixed");
-  const solvePose = (p, q) =>
-    inverse(chain, active, new V(), new V(p.x * 0.3, -p.z * 0.3, p.y * 0.3), q);
+  const solvePose = (p, q, rot) =>
+    inverse(
+      chain,
+      active,
+      new V(),
+      new V(p.x * 0.3, -p.z * 0.3, p.y * 0.3),
+      q,
+      rot,
+    );
   const home = { x: (handed * 0.34) / 0.3, y: 0.21 / 0.3, z: -0.29 / 0.3 };
   // Preserve the parked joint angles while moving the torso during docking.
   const initial = pose === posture ? solvePose(home, seed) : seed;
@@ -105,6 +112,16 @@ export function makeGroup(side, sign, seed, pose = posture) {
       0.144 *
       tree.find((j) => j.name.endsWith("gripper_" + side + "_inner_joint1"))
         .velocity,
+    orientation_control: "full",
+    measuredRotation(body) {
+      const q = baseChain
+        .filter((j) => j.type !== "fixed")
+        .map((j) => body[7 + jointNames.indexOf(j.name)]);
+      return around([1, 0, 0], Math.PI / 2)
+        .multiply(new Q(body[4], body[5], body[6], body[3]))
+        .multiply(fk(baseChain, new V(), q).rot)
+        .multiply(toolRotation.clone().invert());
+    },
     measure(body) {
       const q = baseChain
         .filter((j) => j.type !== "fixed")
@@ -125,6 +142,7 @@ export function makeGroup(side, sign, seed, pose = posture) {
     home,
     initial,
     solvePose,
+    indices: active.map((j) => jointNames.indexOf(j.name)),
     names: active.map((j) => j.name),
     units: active.map(() => "rad"),
   };
@@ -257,11 +275,17 @@ export function bodyProgram(group, other) {
   const armIndices = group.names.map((name) => jointNames.indexOf(name));
   const armDefaults = orderedMeta.map((m) => lookup[m.name] ?? 0);
   const side = group.side;
+  const dual = group.dual;
+  const channels = dual?.flatMap((g) => g.names);
   // Each actuator reads a named input channel, with affine calibration.
   // Encode the map only when binding a new arm or posture.
   const mapping = Float64Array.from(
     orderedMeta.flatMap((m, idx) => {
       const k = armIndices.indexOf(idx);
+      if (dual && m.code === KIND_ARM)
+        return [6 + channels.indexOf(m.name), 1, 0];
+      if (dual && m.code === KIND_GRIPPER)
+        return [m.gripperSide === "l" ? 4 : 5, -m.ratio, m.mimicOffset];
       if (k >= 0) return [5 + k, 1, 0];
       switch (m.code) {
         case KIND_BODY:
@@ -289,7 +313,7 @@ export function bodyProgram(group, other) {
       }
     }),
   );
-  function sample(t, q, width, out) {
+  function sample(t, q, width, out, arms) {
     if (q?.length !== armIndices.length)
       throw new PathError("整机伺服指令无效", t);
     const rig = group.rig;
@@ -315,9 +339,21 @@ export function bodyProgram(group, other) {
     const headTilt = gaze ? gaze.tilt * (withdrawing ? v : 1) : 0.44 * v;
     const driveVal = (v * approach) / wheelRadius;
     out.set([v, driveVal, headPan, headTilt, hand]);
-    out.set(q, 5);
+    if (dual) {
+      for (const [i, g] of dual.entries()) {
+        const target = arms?.[i];
+        out[4 + i] = target
+          ? Math.min(0.77, (target.width * 0.3) / 0.144)
+          : g.opening / 0.144;
+        out.set(target?.q ?? g.initial, 6 + 7 * i);
+      }
+    } else out.set(q, 5);
   }
-  const program = { inputs: 5 + armIndices.length, mapping, sample };
+  const program = {
+    inputs: dual ? 20 : 5 + armIndices.length,
+    mapping,
+    sample,
+  };
   return { command: directServo(program), armIndices, program };
 }
 export function wholeDynamics(group, friction) {
@@ -327,7 +363,8 @@ export function wholeDynamics(group, friction) {
   const servos = [],
     wheels = [],
     tips = { l: [], r: [] },
-    armGeoms = [];
+    armGeoms = [],
+    geomNames = [];
   let geom = 0;
   function body(name, j) {
     const link = links[name];
@@ -378,6 +415,7 @@ export function wholeDynamics(group, friction) {
     }
     function shape(spec, collision = 'contype="2" conaffinity="1"') {
       xml += "<geom " + spec + " " + collision + "/>";
+      geomNames.push(name);
       return geom++;
     }
     for (const c of link.collisions) {
@@ -417,8 +455,8 @@ export function wholeDynamics(group, friction) {
   const init = Array.from(command(0, group.initial, group.opening / 0.3));
 
   const neutralPose = [...startQ, ...init];
-  function drive(data, t, gap, q) {
-    const cmd = group.manual ? group.manual(t) : command(t, q, gap),
+  function drive(data, t, gap, q, arms) {
+    const cmd = group.manual ? group.manual(t) : command(t, q, gap, arms),
       u = data.ctrl,
       bias = data.qfrc_bias;
     if (cmd.length !== ordered.length)
@@ -507,6 +545,7 @@ export function wholeDynamics(group, friction) {
     bodies,
     assets,
     geomCount: geom,
+    geomNames,
     actuators: servos.join(""),
     neutralPose,
     drive,
@@ -519,7 +558,12 @@ export function wholeDynamics(group, friction) {
     select(next) {
       if (active.id === next.id && active.posture === next.posture) return;
       if (active.side !== next.side) other = active;
-      active = { ...next, rig: group.rig, dockSeconds: group.dockSeconds };
+      active = {
+        ...next,
+        dual: group.dual,
+        rig: group.rig,
+        dockSeconds: group.dockSeconds,
+      };
       ({ command, armIndices, program } = bodyProgram(active, other));
     },
     feedback,

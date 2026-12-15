@@ -1,3 +1,4 @@
+import { collisionChecker } from "./collision-check.js";
 import {
   available,
   releasePhysics,
@@ -76,7 +77,7 @@ function freeObject(o) {
       : o.kind === "can"
         ? `type="cylinder" size="${vec(o.w / 2, o.h / 2)}" zaxis="0 1 0"`
         : `type="box" size="${vec(o.w / 2, o.h / 2, o.d / 2)}"`;
-  return `<body pos="${vec(o.x, o.h / 2, o.z)}"><freejoint/><geom ${shape} mass="${o.mass ?? 0.12}"/></body>`;
+  return `<body pos="${vec(o.x, o.h / 2, o.z)}" axisangle="0 1 0 ${((o.yaw_deg ?? 0) * Math.PI) / 180}"><freejoint/><geom ${shape} mass="${o.mass ?? 0.12}"/></body>`;
 }
 // A serial arm with gravity compensation and calibrated, symmetric sliding pads.
 // Visual meshes and joint names from the file never enter the XML.
@@ -171,6 +172,8 @@ function makeXML(objects, bases, friction, group, whole) {
         bodies += `<joint name="${name}" type="slide" axis="${axis}"/>`;
         actuators += `<position joint="${name}" kp="4200" kv="41" forcerange="-35 35"/>`;
       });
+      bodies += `<joint name="yaw${i}" type="hinge" axis="0 1 0" armature=".002"/>`;
+      actuators += `<position joint="yaw${i}" kp="35" kv=".5"/>`;
       bodies += `<geom type="box" size="${vec(padRadius, 0.063, 0.0615)}" priority="2" friction="${friction} 0.003 0.0003" mass=".11"/></body>`;
     }
   bodies += objects
@@ -185,7 +188,15 @@ export function stationXML(objects, group, friction) {
   const layout = objects.map((o) => ({ ...o, x: o.x0 ?? o.x, z: o.z0 ?? o.z }));
   const free = layout.filter((o) => o.kind !== "tray");
   const pose = whole.neutralPose.concat(
-    free.flatMap((o) => [o.x * M, (o.h * M) / 2, o.z * M, 1, 0, 0, 0]),
+    free.flatMap((o) => [
+      o.x * M,
+      (o.h * M) / 2,
+      o.z * M,
+      Math.cos(((o.yaw_deg ?? 0) * Math.PI) / 360),
+      0,
+      Math.sin(((o.yaw_deg ?? 0) * Math.PI) / 360),
+      0,
+    ]),
   );
   const key = `<keyframe><key name="start" qpos="${pose.join(" ")}" ctrl="${whole.neutralPose.slice(7).join(" ")}"/></keyframe>`;
   return makeXML(layout, [], friction, group, whole)
@@ -227,25 +238,32 @@ export function createPlant(
     };
   }
   const objectStart = model.ngeom - free.length;
-  const hands = group?.onGrip
-    ? ["l", "r"].map((side) => ({
-        fingers: whole.index(objectStart, side),
-        contacts: new Uint8Array(free.length),
-      }))
-    : null;
+  let checker;
+  const hands =
+    group?.onGrip || group?.dual
+      ? ["l", "r"].map((side) => ({
+          fingers: whole.index(objectStart, side),
+          contacts: new Uint8Array(free.length),
+        }))
+      : null;
   let [jaw0, jaw1] = whole
     ? whole.index(objectStart)
     : [objectStart - 2, objectStart - 1];
-  function drive(p, gap, q, ctrl = data.ctrl) {
+  function drive(p, gap, q, ctrl = data.ctrl, rot) {
     if (group) {
       ctrl.set(q);
       ctrl[offset - 2] = ctrl[offset - 1] = (gap * M) / 2;
       return;
     }
+    const yaw = rot ? 2 * Math.atan2(rot[2], rot[3]) : 0;
     for (let i = 0; i < 2; i++) {
-      ctrl[i * 3] = M * (p.x + (i ? 1 : -1) * (gap / 2 + padRadius));
-      ctrl[i * 3 + 1] = M * p.y;
-      ctrl[i * 3 + 2] = M * p.z;
+      const offset = (i ? 1 : -1) * (gap / 2 + padRadius);
+      ctrl[i * 4] = M * (p.x + Math.cos(yaw) * offset);
+      ctrl[i * 4 + 1] = M * p.y;
+      ctrl[i * 4 + 2] = M * (p.z - Math.sin(yaw) * offset);
+      const current = data.qpos[i * 4 + 3];
+      ctrl[i * 4 + 3] =
+        yaw + 2 * Math.PI * Math.round((current - yaw) / (2 * Math.PI));
     }
   }
   if (whole) data.qpos.set(whole.neutralPose);
@@ -281,6 +299,12 @@ export function createPlant(
       }
     }
     hands?.forEach(({ fingers, contacts }, i) => {
+      hands[i].count = contacts.includes(3)
+        ? 2
+        : contacts.some(Boolean)
+          ? 1
+          : 0;
+      if (!group.onGrip) return;
       const gap = mj.mj_geomDistance(
         model,
         data,
@@ -312,7 +336,7 @@ export function createPlant(
   function selectArm(next) {
     if (whole) {
       whole.select(next);
-      active = next;
+      active = group.dual ? { ...next, dual: group.dual } : next;
       [jaw0, jaw1] = whole.index(objectStart);
     }
   }
@@ -340,13 +364,20 @@ export function createPlant(
       const cmd = command(time);
       validateSetpoint(active, cmd, time);
       if (program)
-        program.sample(cmd.driveTime ?? time, cmd.q, cmd.width, packed.row(i));
+        program.sample(
+          cmd.driveTime ?? time,
+          cmd.q,
+          cmd.width,
+          packed.row(i),
+          cmd.arms,
+        );
       else
         drive(
           cmd.p,
           cmd.width,
           cmd.q,
           controls.subarray(i * model.nu, (i + 1) * model.nu),
+          cmd.rot,
         );
     }
     const result = await (backend ?? runBatch)({
@@ -405,8 +436,9 @@ export function createPlant(
         distance = undefined;
         const cmd = command(time);
         validateSetpoint(active, cmd, time);
-        if (whole) whole.drive(data, cmd.driveTime ?? time, cmd.width, cmd.q);
-        else drive(cmd.p, cmd.width, cmd.q);
+        if (whole)
+          whole.drive(data, cmd.driveTime ?? time, cmd.width, cmd.q, cmd.arms);
+        else drive(cmd.p, cmd.width, cmd.q, data.ctrl, cmd.rot);
         mj.mj_step(model, data);
         tick++;
         if (tick % 5 === 0) contact(pairs(data));
@@ -422,11 +454,29 @@ export function createPlant(
       o.z = q[j + 2] / M;
       o.rotation = [q[j + 4], q[j + 5], q[j + 6], q[j + 3]];
     });
+    if (group?.dual && distance !== undefined) mj.mj_fwdPosition(model, data);
     const g = data.geom_xpos,
       a = jaw0 * 3,
       b = jaw1 * 3;
     return {
       whole: whole?.feedback(q),
+      arms: group?.dual
+        ? hands.map(({ count, fingers }, i) => ({
+            joints: group.dual[i].indices.map((index) => q[7 + index]),
+            contacts: count ?? 0,
+            gap_mm: Math.round(
+              1000 *
+                mj.mj_geomDistance(
+                  model,
+                  data,
+                  fingers[0],
+                  fingers[1],
+                  1,
+                  null,
+                ),
+            ),
+          }))
+        : undefined,
       q: whole
         ? whole.armIndices.map((i) => q[7 + i])
         : group
@@ -439,15 +489,16 @@ export function createPlant(
             z: (g[a + 2] + g[b + 2]) / (2 * M),
           }
         : {
-            x: (q[0] + q[3]) / (2 * M),
-            y: (q[1] + q[4]) / (2 * M),
-            z: (q[2] + q[5]) / (2 * M),
+            x: (q[0] + q[4]) / (2 * M),
+            y: (q[1] + q[5]) / (2 * M),
+            z: (q[2] + q[6]) / (2 * M),
           },
       width: whole
         ? (distance ?? mj.mj_geomDistance(model, data, jaw0, jaw1, 1, null)) / M
         : group
           ? (q[offset - 2] + q[offset - 1]) / M
-          : (q[3] - q[0]) / M - 2 * padRadius,
+          : Math.hypot(q[4] - q[0], q[6] - q[2]) / M - 2 * padRadius,
+      yaw_deg: !group ? ((q[3] + q[7]) * 90) / Math.PI : undefined,
       fingerContacts,
       fault,
       bothPadsMs: Math.round(bothPadTicks * dt * 1000),
@@ -459,6 +510,40 @@ export function createPlant(
     prepare,
     selectArm,
     body,
+    preflight(plan, drive, start) {
+      checker ??= collisionChecker(
+        mj,
+        model,
+        data,
+        whole,
+        free,
+        objectStart,
+        objects.filter((o) => o.kind === "tray"),
+      );
+      checker.inspect(plan, drive, start);
+    },
+    snapshot() {
+      const state = { tick, time: data.time };
+      for (const key of [
+        "qpos",
+        "qvel",
+        "qacc_warmstart",
+        "qfrc_bias",
+        "ctrl",
+        "qfrc_applied",
+      ])
+        state[key] = Array.from(data[key]);
+      return state;
+    },
+    restore(state) {
+      tick = state.tick;
+      data.time = state.time;
+      data.qpos.set(state.qpos);
+      data.qvel.set(state.qvel);
+      mj.mj_forward(model, data);
+      for (const key of ["qacc_warmstart", "qfrc_bias", "ctrl", "qfrc_applied"])
+        data[key].set(state[key]);
+    },
     resetClock() {
       generation++;
       tick = bothPadTicks = fingerContacts = 0;
@@ -480,6 +565,7 @@ export function createPlant(
     dispose() {
       generation++;
       releasePhysics(id);
+      checker?.dispose();
       data.delete();
       model.delete();
     },

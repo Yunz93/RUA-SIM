@@ -23,7 +23,9 @@ async fn save_export(
     content: String,
 ) -> Result<bool, String> {
     let ext = match name.as_str() {
-        "RUA-SIM.json" | "experiment.json" | "runs.json" | "joint-map.json" => "json",
+        "RUA-SIM.json" | "experiment.json" | "runs.json" | "episode.json" | "joint-map.json" => {
+            "json"
+        }
         "G2.urdf" => "urdf",
         "RUA-SIM-G2.xml" => "xml",
         _ => return Err("不支持的文件类型".into()),

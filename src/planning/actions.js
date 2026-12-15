@@ -2,11 +2,33 @@ import { PlanningInterruption, traceCopy } from "./transport.js";
 const fields = {
   observe: [],
   move_head: ["pan_deg", "tilt_deg", "duration_s"],
-  move_tcp: ["arm", "posture", "dock_s", "points", "allow_slowdown"],
-  retry: ["arm", "posture", "dock_s", "points", "allow_slowdown"],
+  move_tcp: [
+    "arm",
+    "posture",
+    "dock_s",
+    "points",
+    "allow_slowdown",
+    "avoid_obstacles",
+  ],
+  move_dual: [
+    "left_arm",
+    "right_arm",
+    "posture",
+    "dock_s",
+    "allow_slowdown",
+    "avoid_obstacles",
+  ],
+  retry: [
+    "arm",
+    "posture",
+    "dock_s",
+    "points",
+    "allow_slowdown",
+    "avoid_obstacles",
+  ],
   set_gripper: ["arm", "width_mm", "duration_s", "allow_slowdown"],
   wait: ["duration_s"],
-  park_arm: [],
+  park_arm: ["arm"],
   move_base: ["destination", "arm", "posture", "dock_s"],
   set_posture: ["posture", "arm", "dock_s"],
   finish: ["answer"],
@@ -46,7 +68,34 @@ export function taskDecision(raw, payload, key) {
         : raw?.action;
   if (typeof action !== "string" || !payload.robot.actions.includes(action))
     invalid("请从 robot.actions 选择一个动作");
-  if (action === "park_arm" && raw.arm !== undefined) {
+  if (
+    raw.avoid_obstacles !== undefined &&
+    (typeof raw.avoid_obstacles !== "boolean" || !payload.robot.can_bimanual)
+  )
+    invalid("avoid_obstacles requires G2 and a boolean");
+  if (action === "move_dual") {
+    if (!payload.robot.can_bimanual) invalid("Unsupported move_dual");
+    for (const side of ["left_arm", "right_arm"]) {
+      const path = raw[side];
+      if (
+        !Array.isArray(path?.points) ||
+        !path.points.length ||
+        !Object.keys(path).every(
+          (k) => k === "points" || k === "allow_slowdown",
+        ) ||
+        (path.allow_slowdown !== undefined &&
+          typeof path.allow_slowdown !== "boolean")
+      )
+        invalid("Invalid " + side + " path");
+    }
+  }
+  if (action === "park_arm" && payload.robot.can_bimanual) {
+    if (
+      raw.arm !== undefined &&
+      !["both", "left_arm", "right_arm"].includes(raw.arm)
+    )
+      invalid("Invalid park_arm selector");
+  } else if (action === "park_arm" && raw.arm !== undefined) {
     // Parking always acts on the bound arm. Never interpret this as a switch.
     const { arm, ...rest } = raw;
     if (typeof arm !== "string" || arm !== payload.sensors?.arm)
