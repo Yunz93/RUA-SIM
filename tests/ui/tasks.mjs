@@ -22,8 +22,6 @@ const click = (selector) =>
     .first()
     .evaluate((b) => b.click());
 const act = (a) => click('[data-action="' + a + '"]');
-const status = () => p.locator("#status").textContent();
-const time = () => p.locator("#runtime").textContent();
 const frames = (n) =>
   p.evaluate(async (n) => {
     for (let i = 0; i < n; i++)
@@ -82,14 +80,21 @@ async function run(instruction, mode, objects, steps, expected = "completed") {
   await p.fill("#instruction", instruction);
   await click("#startLoop");
   for (let i = 0; i < steps.length * 3 + 3; i++) {
-    await p.waitForFunction(
-      () =>
-        !/决策中|等待重试/.test(document.querySelector("#status").textContent),
+    // Vision requests replace the decision label while the response is in flight.
+    // Return the same status we checked so the next decision cannot race a second read.
+    const state = await p.waitForFunction(
+      () => {
+        const label = document.querySelector("#status").textContent;
+        return (
+          !/决策中|等待重试|等待服务响应|等待完整回复/.test(label) && label
+        );
+      },
       null,
       { polling: 50, timeout: 30000 },
     );
-    if (!["转头观察中", "闭环执行中", "回到初始位姿"].includes(await status()))
-      break;
+    const label = await state.jsonValue();
+    await state.dispose();
+    if (!["转头观察中", "闭环执行中", "回到初始位姿"].includes(label)) break;
     await frames(36);
   }
   await click('[data-action="tab"][data-v="2"]');
