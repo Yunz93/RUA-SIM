@@ -91,3 +91,27 @@ assert.equal(credentials.size, 0);
 console.log(
   "PASS desktop planner credential binding, offline mode, opt-out and deletion",
 );
+
+delete globalThis.window.__TAURI__;
+globalThis.location = new URL("https://rua-sim.vercel.app/");
+data = JSON.stringify(legacy);
+const a = await load("tab-a");
+const b = await load("tab-b");
+assert.equal(a.canRememberKeys(), false);
+assert.equal((await a.restoreConnections()).mode, "local");
+assert.equal(a.profile("chat").url, "");
+await a.saveConnection(c, true);
+assert.equal((await b.restoreConnections()).mode, "local");
+assert.equal(b.profile("chat").key, "");
+await b.saveConnection({ ...c, key: "other" }, true);
+assert.equal(a.profile("chat").key, c.key);
+assert.equal(b.profile("chat").key, "other");
+assert.equal(data, JSON.stringify(legacy));
+const refreshed = await load("refresh");
+await refreshed.restoreConnections();
+assert.equal(refreshed.profile("chat").key, "");
+await b.clearConnections();
+assert.equal(b.profile("chat").key, "");
+assert.equal(a.profile("chat").key, c.key);
+assert.equal(data, null);
+console.log("PASS hosted planner ignores legacy storage and isolates pages");

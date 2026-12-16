@@ -28,7 +28,7 @@ export default {
     <h4>DeepSeek Flash</h4>
     <p>The default uses a fast first response and low reasoning on later rounds. For visual tasks you can also choose low reasoning or fast responses throughout.</p>
     <h4>Privacy and costs</h4>
-    <p>Settings stay on this device. The desktop app can store keys in the system credential store. Only save keys in a browser on a personal device. Projects and logs exclude keys. External services receive observations and feedback for up to ${maxRounds} rounds per task and may charge per request.</p>`,
+    <p>On the hosted site, refreshing or closing the page clears service settings and keys. The desktop app can store keys in the system credential store. Projects and logs exclude keys. External services receive observations and feedback for up to ${maxRounds} rounds per task and may charge per request.</p>`,
   ],
   scene: [
     "Scenes and cameras",

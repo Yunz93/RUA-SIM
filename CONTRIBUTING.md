@@ -90,6 +90,7 @@ The runner uses the bundled workbench with 2× playback and up to three concurre
 ## Builds and tests
 
 - `npm run build` compiles the robot model and produces `dist/RUA-SIM.html`. The desktop build also creates the split HTML and JavaScript files used by Tauri.
+- Vercel builds each push to `main` with `scripts/build-vercel.sh` and publishes only `dist/web/index.html` at [rua-sim.vercel.app](https://rua-sim.vercel.app). The hosted workbench keeps planner settings and keys in page memory. No provider secrets are needed for deployment.
 - For native development, install stable Rust and the platform dependencies used in the [build workflow](.github/workflows/build.yml). Run `npm run desktop:dev` or `npm run desktop:build`.
 - After `npm run build:desktop`, set `CHROMIUM` to a Chromium executable. Run `npm test`, `npm run test:desktop` and `npm run test:vision`. Run `cargo test --locked --manifest-path src-tauri/Cargo.toml` for the native shell.
 - The live tests under `tests/live/` call an external provider and can incur charges. Keep API keys in the local environment. Review exported messages before sharing them.

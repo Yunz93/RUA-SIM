@@ -4,6 +4,7 @@ import { providers, supportsQuickVision } from "../planning/providers/index.js";
 import {
   defaults,
   desktopKeys,
+  pageOnly,
   canRememberKeys,
   profile,
   saveConnection,
@@ -70,15 +71,19 @@ export function openPlannerSettings({
       '" aria-pressed="false">' +
       ic("eye", 16) +
       "</button></div>" +
-      '<label class="remember"><input type="checkbox" id="rememberKey"' +
-      (canPersist ? "" : " disabled") +
-      ">" +
-      (desktopKeys
-        ? tr("在系统凭据库记住密钥")
-        : canPersist
-          ? tr("在此浏览器记住密钥（仅限个人设备）")
-          : tr("当前环境仅支持 HTTPS 或本机地址保存密钥")) +
-      "</label>" +
+      (pageOnly
+        ? '<p class="minor">' +
+          tr("服务配置和密钥仅在当前页面有效，刷新或关闭后清除。") +
+          "</p>"
+        : '<label class="remember"><input type="checkbox" id="rememberKey"' +
+          (canPersist ? "" : " disabled") +
+          ">" +
+          (desktopKeys
+            ? tr("在系统凭据库记住密钥")
+            : canPersist
+              ? tr("在此浏览器记住密钥（仅限个人设备）")
+              : tr("当前环境仅支持 HTTPS 或本机地址保存密钥")) +
+          "</label>") +
       '<div id="http" class="minor">' +
       tr("任务协议 v4 · 返回 JSON 动作对象") +
       "</div>" +
@@ -114,8 +119,9 @@ export function openPlannerSettings({
     $("key").type = "password";
     $("toggleKey").setAttribute("aria-pressed", "false");
     $("toggleKey").innerHTML = ic("eye", 16);
-    $("rememberKey").checked =
-      canPersist && (c.key ? !!c.remember : desktopKeys);
+    if (!pageOnly)
+      $("rememberKey").checked =
+        canPersist && (c.key ? !!c.remember : desktopKeys);
     $("notice").className = "";
     $("notice").textContent = c.unavailable
       ? tr("无法读取已保存的密钥，请重新输入或清除配置")
@@ -263,7 +269,9 @@ export function openPlannerSettings({
       if (clear) {
         fill(saved);
         render();
-        $("notice").textContent = tr("已清除本机规划服务配置和密钥");
+        $("notice").textContent = pageOnly
+          ? tr("已清除当前页面的服务配置和密钥")
+          : tr("已清除本机规划服务配置和密钥");
       } else {
         modal.close();
         editInstruction();

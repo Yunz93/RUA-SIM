@@ -9,11 +9,19 @@ const storageKey = "rua.planner.v1";
 
 const native = typeof window !== "undefined" ? window.__TAURI__?.core : null;
 export const desktopKeys = !!native;
+// Hosted pages can share an origin and browser profile, but never credentials.
+// Keep provider URLs private too, so another tab cannot preselect a key recipient.
+export const pageOnly =
+  !desktopKeys &&
+  typeof location !== "undefined" &&
+  ["http:", "https:"].includes(location.protocol) &&
+  !["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
 export const canRememberKeys = () =>
-  desktopKeys ||
-  (typeof crypto !== "undefined" &&
-    !!crypto.subtle &&
-    typeof indexedDB !== "undefined");
+  !pageOnly &&
+  (desktopKeys ||
+    (typeof crypto !== "undefined" &&
+      !!crypto.subtle &&
+      typeof indexedDB !== "undefined"));
 export const defaults = {
   mode: "local",
   perception: "vision",
@@ -139,6 +147,7 @@ function persist(mode, next) {
   profiles = next;
 }
 export async function restoreConnections() {
+  if (pageOnly) return profile("local");
   let stored = null;
   try {
     stored = JSON.parse(localStorage.getItem(storageKey) || "null");
@@ -176,6 +185,10 @@ export async function restoreConnections() {
 }
 export async function saveConnection(c, remember) {
   validateConfig(c);
+  if (pageOnly) {
+    if (c.mode !== "local") profiles[c.mode] = { ...c, remember: false };
+    return;
+  }
   if (c.mode === "local") return persist("local", profiles);
   const saveKey = Boolean(remember && c.key);
   const previous = profiles[c.mode];
@@ -198,6 +211,17 @@ export async function saveConnection(c, remember) {
   }
 }
 export async function clearConnections() {
+  if (pageOnly) {
+    profiles = {};
+    // Explicitly clearing settings also removes credentials saved by older versions.
+    try {
+      localStorage.removeItem(storageKey);
+    } catch {}
+    try {
+      indexedDB.deleteDatabase(storageKey);
+    } catch {}
+    return;
+  }
   for (const mode of remoteModes) {
     if (profiles[mode]?.remember) {
       try {

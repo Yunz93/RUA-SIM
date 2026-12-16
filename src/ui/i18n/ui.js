@@ -250,6 +250,9 @@ export default {
   全程低强度思考: "Low reasoning throughout",
   全程快速响应: "Fast responses throughout",
   "API Key · 可选": "API key · Optional",
+  "服务配置和密钥仅在当前页面有效，刷新或关闭后清除。":
+    "Settings and keys stay on this page until you refresh or close it.",
+  已清除当前页面的服务配置和密钥: "Settings and keys cleared for this page",
   在系统凭据库记住密钥: "Remember key in the system credential store",
   "在此浏览器记住密钥（仅限个人设备）":
     "Remember key in this browser (personal devices only)",
