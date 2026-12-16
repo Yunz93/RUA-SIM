@@ -2786,7 +2786,11 @@ footer .local.remote {
 .episodeControls summary {
   cursor: pointer;
 }
+.episodeControls > label {
+  margin: 0;
+}
 .episodeControls input[type="checkbox"] {
+  margin: 0;
   width: auto;
   accent-color: var(--accent);
 }
