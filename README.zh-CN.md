@@ -2,7 +2,7 @@
 
 [English](README.md) · **简体中文**
 
-[**下载 RUA SIM**](https://github.com/Yunz93/RUA-SIM/releases/latest) · [双臂遥操](#g2-双臂遥操) · [观看演示](docs/media/pick-and-place.mp4) · [连接模型](#连接模型可选)
+[**下载 RUA SIM**](#下载-rua-sim) · [双臂遥操](#g2-双臂遥操) · [观看演示](docs/media/pick-and-place.mp4) · [连接模型](#连接模型可选)
 
 用屏幕上的两个方向盘或键盘同时控制智元 G2 的双臂，也可以输入指令，让机器人自己抓放或交换方块。两种模式都能离线体验。接入模型后，机器人会根据相机画面、夹爪接触和运动反馈逐步调整动作。
 
@@ -12,14 +12,23 @@
 
 使用 RUA SIM 离线模式实录，展示输入指令、抓取、放置、回位，以及头部相机和碰撞体视图。
 
-## 打开软件
+## 下载 RUA SIM
 
-打开[最新版本](https://github.com/Yunz93/RUA-SIM/releases/latest)，在 **Assets** 下选择文件。想直接体验，下载 `RUA-SIM-web.zip` 即可。`Source code` 是供开发者使用的源码包。
+### macOS · v0.4.0
+
+按 Mac 的芯片类型选择安装包。打开磁盘映像，将 RUA SIM 拖到「应用程序」。
+
+[Apple Silicon DMG](https://github.com/Yunz93/RUA-SIM/releases/download/v0.4.0/RUA-SIM_0.4.0_aarch64.dmg) · [Intel DMG](https://github.com/Yunz93/RUA-SIM/releases/download/v0.4.0/RUA-SIM_0.4.0_x64.dmg) · [SHA256SUMS](https://github.com/Yunz93/RUA-SIM/releases/download/v0.4.0/SHA256SUMS)
+
+两个 DMG 均已使用 Developer ID 签名，并通过 Apple 公证。
+
+### 网页版、Windows 和 Linux
+
+打开[最新版本](https://github.com/Yunz93/RUA-SIM/releases/latest)，在 **Assets** 下选择文件。`Source code` 是供开发者使用的源码包。
 
 | 平台 | 下载文件 | 打开方式 |
 | --- | --- | --- |
 | 浏览器 | `RUA-SIM-web.zip` | 解压后，用支持 WebGL 2 和 WebAssembly 的桌面浏览器打开 `RUA-SIM.html`。 |
-| macOS | Apple Silicon 选 `aarch64.dmg`，Intel 选 `x64.dmg` | 打开磁盘映像，将 RUA SIM 拖到「应用程序」。 |
 | Windows | x64 的 `.exe` | 运行安装程序，从开始菜单打开 RUA SIM。 |
 | Linux | x64 的 `.deb` 或 `.AppImage` | 安装 Debian 软件包，或给 AppImage 添加执行权限后打开。 |
 

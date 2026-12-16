@@ -2,7 +2,7 @@
 
 **English** · [简体中文](README.zh-CN.md)
 
-[**Download RUA SIM**](https://github.com/Yunz93/RUA-SIM/releases/latest) · [Dual-arm teleoperation](#g2-dual-arm-teleoperation) · [Watch the demo](docs/media/pick-and-place.mp4) · [Connect a model](#connect-a-model-optional)
+[**Download RUA SIM**](#download-rua-sim) · [Dual-arm teleoperation](#g2-dual-arm-teleoperation) · [Watch the demo](docs/media/pick-and-place.mp4) · [Connect a model](#connect-a-model-optional)
 
 Use the on-screen joysticks or keyboard to control both arms of the AgiBot G2 at once. You can also give the robot an instruction to pick up a cube or swap two objects. Both modes work offline. Connect a model to let it choose each move using camera images, gripper contact and motion feedback.
 
@@ -12,14 +12,23 @@ Use the on-screen joysticks or keyboard to control both arms of the AgiBot G2 at
 
 Recorded in RUA SIM using the offline planner. The video shows the instruction, grasp, placement, return to the starting pose, head camera and collision view.
 
-## Open RUA SIM
+## Download RUA SIM
 
-Open [Releases](https://github.com/Yunz93/RUA-SIM/releases/latest) and choose a file under **Assets**. For the quickest start, download `RUA-SIM-web.zip`. The source archives contain the project files for developers.
+### macOS · v0.4.0
+
+Choose the DMG for your Mac’s chip. Open the disk image and drag RUA SIM into Applications.
+
+[Apple Silicon DMG](https://github.com/Yunz93/RUA-SIM/releases/download/v0.4.0/RUA-SIM_0.4.0_aarch64.dmg) · [Intel DMG](https://github.com/Yunz93/RUA-SIM/releases/download/v0.4.0/RUA-SIM_0.4.0_x64.dmg) · [SHA256SUMS](https://github.com/Yunz93/RUA-SIM/releases/download/v0.4.0/SHA256SUMS)
+
+Both DMGs are signed with Developer ID and notarized by Apple.
+
+### Browser, Windows and Linux
+
+Open the [latest release](https://github.com/Yunz93/RUA-SIM/releases/latest) and choose a file under **Assets**. The source archives contain the project files for developers.
 
 | Platform | Download | How to start |
 | --- | --- | --- |
 | Browser | `RUA-SIM-web.zip` | Extract the ZIP and open `RUA-SIM.html` in a desktop browser with WebGL 2 and WebAssembly enabled. |
-| macOS | `aarch64.dmg` for Apple Silicon or `x64.dmg` for Intel | Open the disk image and drag RUA SIM to Applications. |
 | Windows | x64 `.exe` | Run the installer and open RUA SIM from the Start menu. |
 | Linux | x64 `.deb` or `.AppImage` | Install the Debian package or make the AppImage executable and open it. |
 
