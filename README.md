@@ -2,6 +2,8 @@
 
 **English** · [简体中文](README.zh-CN.md)
 
+**[Try RUA SIM in your browser](https://sim.yunz93.dev)** · No installation required.
+
 [**Download RUA SIM**](#download-rua-sim) · [Dual-arm teleoperation](#g2-dual-arm-teleoperation) · [Watch the demo](docs/media/pick-and-place.mp4) · [Connect a model](#connect-a-model-optional)
 
 Use the on-screen joysticks or keyboard to control both arms of the AgiBot G2 at once. You can also give the robot an instruction to pick up a cube or swap two objects. Both modes work offline. Connect a model to let it choose each move using camera images, gripper contact and motion feedback.
